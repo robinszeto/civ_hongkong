@@ -225,8 +225,11 @@
                  {"id": "crossing", "name": "隧道／橋樑（虛線示意）"}],
   "hubs": {},
   "port_types": {"coastal": "海岸港口／貨櫃碼頭"},
-  "roads": [[3721, 3722, 0, "青沙公路"]],      // [格a, 格b, 級索引, 路線名或 null]；a < b，相鄰格，唯一對
-  "rail":  [[3721, 3845, 0, "港鐵屯馬綫"]],    // [a, b, 級索引, 線名或 null]；同規則
+  "coord_scale": 0.05,                        // v2：折線座標為整數，單位＝coord_scale 公里（50 米網格）
+  "roads": [[0, "青沙公路", [823, 704, 826, 710, …]]],  // v2：[級索引, 路線名或 null, 折線座標（整數）]
+  "rail":  [[0, "港鐵屯馬綫", [920, 761, 923, 766, …]]], // v2：[tier, 線名或 null, 折線座標（整數）]；
+  // v1（舊檔）為六角連線 [格a, 格b, 級索引, 名]，前端仍相容；v2 把 OSM 線形以 0.2 km 簡化後串成連續折線，
+  // 不再柵格化到六角，地圖按級別粗細與虛線（crossing）繪製。
   "ports": [{"id": "port-1", "name": "葵青貨櫃碼頭", "label": "…", "type": "coastal", "rank": 1,
              "cargo_t": null, "foreign_t": null, "teu": null, "year": null,
              "x": …, "y": …, "cell": 9830, "county": null, "cbsa": "S", "state": "S"}],

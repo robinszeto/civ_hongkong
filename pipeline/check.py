@@ -293,15 +293,25 @@ def check_infrastructure(infra) -> None:
     if not classes:
         out.append(("FAIL", "infrastructure.json road_classes empty"))
     n = 0
-    for link in infra.get("roads") or []:
+    for entry in infra.get("roads") or []:
         n += 1
-        if not (is_num(link[0]) and is_num(link[1]) and link[2] < len(classes)):
-            out.append(("FAIL", f"infrastructure.json roads: bad link {link}"))
+        if isinstance(entry[2], list):  # v2 polyline [cls, name, [x0, y0, …]]
+            if not (is_num(entry[0]) and entry[0] < len(classes)
+                    and len(entry[2]) >= 4 and len(entry[2]) % 2 == 0 and all(is_num(v) for v in entry[2])):
+                out.append(("FAIL", f"infrastructure.json roads: bad polyline {entry[0]!r}/{entry[1]!r}"))
+                break
+        elif not (is_num(entry[0]) and is_num(entry[1]) and entry[2] < len(classes)):
+            out.append(("FAIL", f"infrastructure.json roads: bad link {entry}"))
             break
-    for link in infra.get("rail") or []:
+    for entry in infra.get("rail") or []:
         n += 1
-        if not (is_num(link[0]) and is_num(link[1]) and link[2] < len(tiers)):
-            out.append(("FAIL", f"infrastructure.json rail: bad link {link}"))
+        if isinstance(entry[2], list):  # v2 polyline [tier, name, [x0, y0, …]]
+            if not (is_num(entry[0]) and entry[0] < len(tiers)
+                    and len(entry[2]) >= 4 and len(entry[2]) % 2 == 0 and all(is_num(v) for v in entry[2])):
+                out.append(("FAIL", f"infrastructure.json rail: bad polyline {entry[0]!r}/{entry[1]!r}"))
+                break
+        elif not (is_num(entry[0]) and is_num(entry[1]) and entry[2] < len(tiers)):
+            out.append(("FAIL", f"infrastructure.json rail: bad link {entry}"))
             break
     for a in infra.get("airports") or []:
         for k in ("id", "name", "x", "y", "cell"):

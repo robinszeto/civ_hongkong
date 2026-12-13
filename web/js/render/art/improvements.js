@@ -1,11 +1,9 @@
 // Tile improvements: roads, railroads, ports, airports and freight "trade routes", drawn in code as strategy-map art.
 //
 // Everything here is drawn into the CACHED static map (see ext/layers/, which registers the layers), never per frame:
-//   * Roads and rail come from infrastructure.json as links between neighbouring hex centres. prepareNetwork() turns
-//     them into Path2D pieces once (bucketed into ~300 km tiles so a draw only strokes what is on screen). Inside a hex
-//     a road with exactly two links of its class is a smooth quadratic curve through the centre, so a run of links
-//     reads as one winding road rather than a zigzag; junctions and dead ends are straight spokes. Rail sharing a link
-//     with a road is shifted to one side so the two read as parallel lines.
+//   * Roads and rail come from infrastructure.json v2 as true polylines (map km, 0.2 km simplified): prepareNetwork()
+//     turns each line into one Path2D piece (bucketed into ~300 km tiles so a draw only strokes what is on screen),
+//     so the drawn network keeps its source curvature. Old v1 files (hex links) fall back to per-cell curve pieces.
 //   * Ports and airports are small painted glyphs (sprites, sized in css px by zoom and by rank / hub class).
 //   * Trade routes are dashed caravan arcs between the two anchor cities (the ends of trade.json `path`), weighted by
 //     value and coloured by the dominant mode, with a cart / boat / barrel marker at the middle. Static: no animation.
@@ -97,17 +95,64 @@ function buildPieces(w, links, classes, offsetOf = null) {
   return [...tiles.values()];
 }
 
+/** One Path2D per (tile, class) for a list of [cls, name, line] polylines. `line` holds integers in units
+ *  of `scale` map km (infrastructure.json `coord_scale`; 1 when absent). */
+function piecesFromPolylines(w, lines, scale) {
+  const { grid } = w;
+  const R = grid.R;
+  const k = scale || 1;
+  const tiles = new Map();
+  for (const [cls, , line] of lines) {
+    if (!Array.isArray(line) || line.length < 4) continue;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let q = 0; q < line.length; q += 2) {
+      const x = line[q] * k, y = line[q + 1] * k;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+    const key = `${Math.floor(x0 / TILE_KM)},${Math.floor(y0 / TILE_KM)}`;
+    let t = tiles.get(key);
+    if (!t) tiles.set(key, (t = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, paths: {} }));
+    t.x0 = Math.min(t.x0, x0 - R); t.y0 = Math.min(t.y0, y0 - R);
+    t.x1 = Math.max(t.x1, x1 + R); t.y1 = Math.max(t.y1, y1 + R);
+    const p = t.paths[cls] || (t.paths[cls] = new Path2D());
+    p.moveTo(line[0] * k, line[1] * k);
+    for (let q = 2; q < line.length; q += 2) p.lineTo(line[q] * k, line[q + 1] * k);
+  }
+  return [...tiles.values()];
+}
+
 /**
- * infrastructure.json → {roads: tiles, rail: tiles, hsr: tiles | null, roadLinks: Set, counts}.
- * Road classes: 0 expressway / Interstate, 1 major highway. Rail tiers: by `rail_tiers` ids when the file has them
- * (chinaciv: "hsr" 高速鐵路 is drawn in its own bright style, "rail" 普速鐵路 as main-line rail); otherwise (usaciv
- * files) 0 main, 1 secondary. hkciv has no HSR: heavy rail and light rail draw as main-line rail, trams as
- * secondary rail; road classes motorway+trunk draw as the prominent style, primary+secondary as the thin one.
+ * infrastructure.json → {roads: tiles, rail: tiles, hsr: tiles | null, counts}.
+ * v2 files store polylines ([cls, name, [x0, y0, …]], map km): each line becomes one Path2D piece, so the
+ * map draws roads and rail at source fidelity (interchanges, dual carriageways, curving harbour crossings).
+ * v1 files (hex links, chinaciv style) fall back to the per-cell curve pieces below.
+ * Draw classes: 0 prominent (motorway+trunk / heavy+light rail), 1 thin (primary+secondary / tram),
+ * 2 crossing (tunnels and bridges, dashed). `rail_tiers` / `road_classes` ids locate the crossing entries.
  */
 export function prepareNetwork(w, infra) {
-  let roads = Array.isArray(infra?.roads) ? infra.roads : [];
-  let rail = Array.isArray(infra?.rail) ? infra.rail : [];
+  const roads0 = Array.isArray(infra?.roads) ? infra.roads : [];
+  const rail0 = Array.isArray(infra?.rail) ? infra.rail : [];
   const tierIds = Array.isArray(infra?.rail_tiers) ? infra.rail_tiers.map((t) => t?.id) : [];
+  const roadIds = Array.isArray(infra?.road_classes) ? infra.road_classes.map((t) => t?.id) : [];
+  const crossTier = tierIds.indexOf("crossing");
+  const crossRoad = roadIds.indexOf("crossing");
+  if (roads0.length && Array.isArray(roads0[0][2])) {
+    // v2: polylines [cls, name, line], coords as integers in `coord_scale` map km
+    const scale = Number.isFinite(infra?.coord_scale) && infra.coord_scale > 0 ? infra.coord_scale : 1;
+    const roads = roads0.map(([c, name, line]) => [crossRoad >= 0 && c === crossRoad ? 2 : c <= 1 ? 0 : 1, name, line]);
+    const rail = rail0.map(([t, name, line]) => [crossTier >= 0 && t === crossTier ? 2 : t <= 1 ? 0 : 1, name, line]);
+    return {
+      roads: piecesFromPolylines(w, roads, scale),
+      rail: piecesFromPolylines(w, rail, scale),
+      hsr: null,
+      counts: { roads: roads.length, rail: rail.length, hsr: 0 },
+    };
+  }
+  // v1: hex links [a, b, cls, name]
+  let roads = roads0, rail = rail0;
   const hsrTier = tierIds.indexOf("hsr");
   let hsr = [];
   if (hsrTier >= 0) {
@@ -117,11 +162,7 @@ export function prepareNetwork(w, infra) {
     rail = rail.filter((l) => l[2] !== hsrTier).map((l) => [l[0], l[1], Math.min(1, Math.max(0, rest.indexOf(l[2]))), ...l.slice(3)]);
   } else {
     // hkciv: tiers heavy_rail / light_rail / tram / crossing → main / main / secondary / crossing
-    const crossTier = tierIds.indexOf("crossing");
     rail = rail.map((l) => [l[0], l[1], crossTier >= 0 && l[2] === crossTier ? 2 : l[2] <= 1 ? 0 : 1, ...l.slice(3)]);
-    // road classes: motorway+trunk → prominent (0), primary+secondary → thin (1), crossing → 2
-    const roadIds = Array.isArray(infra?.road_classes) ? infra.road_classes.map((t) => t?.id) : [];
-    const crossRoad = roadIds.indexOf("crossing");
     roads = roads.map((l) => [l[0], l[1], crossRoad >= 0 && l[2] === crossRoad ? 2 : l[2] <= 1 ? 0 : 1, ...l.slice(3)]);
   }
   const roadLinks = new Map(); // "a,b" → class

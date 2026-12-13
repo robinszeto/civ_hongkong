@@ -33,8 +33,9 @@ Process
     already-kept chain chopped every road in dense Kowloon at each interchange and approach (the network fell
     apart into ~80 fragments). Lines closer than the hex grid collapse onto the same hex link when the map
     builder rasterises them (link-pair dedupe), which removes true duplicates without breaking connectivity.
-    Kept lines are simplified with Douglas–Peucker at 0.4 km tolerance (map km, equirectangular) — the hex grid
-    is 0.5 km, so this is far finer than chinaciv's 2 km for its 25 km hexes.
+    Kept lines are simplified with Douglas–Peucker at 0.2 km tolerance (map km, equirectangular): the map
+    draws roads and rail as true polylines (infrastructure.json v2), so the geometry keeps its curvature —
+    interchanges, dual carriageways and harbour crossings — at roughly source resolution.
   * Crossings (harbour tunnels and bridges such as the Tuen Mun – Chek Lap Kok Tunnel or the
     Hong Kong–Zhuhai–Macao Bridge link road) are not tagged here: the map builder draws a link as a dashed
     crossing when one of its two hexes is water, which the cached Overpass geometry already implies.
@@ -76,7 +77,7 @@ REQUEST_TIMEOUT = 300
 ROUNDS = 8  # passes over all mirrors; the public instances are flaky (mail.ru 504s when overloaded)
 SLEEPS = (30, 60, 120, 240, 480, 600, 600)  # seconds between passes
 
-TOLERANCE_KM = 0.4
+TOLERANCE_KM = 0.2
 DIGITS = 5
 LAKE_MIN_KM2 = 0.2
 
@@ -315,8 +316,8 @@ class HkOsm(Source):
         "（motorway／trunk／primary／secondary）、河流、水塘與湖泊（含 multipolygon 關係形）、機場跑道、"
         "港口用地，以及 boundary=national_park 的郊野公園、特別地區、海岸公園、世界地質公園與限制地區"
         "（OSM 附漁農自然護理署／郊野公園及海岸公園管理局的運營者標注與 Wikidata 編號）。所有線形裁剪到 18 個區議會"
-        "分區邊界（跨境線形如東鐵落馬洲支線止於邊境），平行重複線由地圖建構器的六角連線去重自然合併，"
-        "Douglas–Peucker 0.4 km 簡化。僅作地圖示意，"
+        "分區邊界（跨境線形如東鐵落馬洲支線止於邊境），平行重複線由地圖建構器自然合併，"
+        "Douglas–Peucker 0.2 km 簡化（地圖以折線原形繪製道路與鐵路）。僅作地圖示意，"
         "里程為概括後的近似值，不是官方統計。",
         used_for=["鐵路（heavy rail／輕鐵／電車）", "道路", "河流", "水塘與湖泊", "跑道", "港口用地", "郊野公園等奇觀的數置"],
     )
