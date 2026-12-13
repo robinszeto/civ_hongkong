@@ -1,0 +1,645 @@
+"""The map itself: hex grid, land/water, relief, land cover, districts, rivers and reservoirs.
+
+Hong Kong edition (docs/HK_PLAN.md §2, §5.1). The frame and projection are fixed in core/geo.py (equirectangular
+centred on 114.158°E / 22.35°N; 92 × 69 map km, 0.5 km hexes → ~108 × 93 cells). The territory and the 18
+District Council districts come only from hk_boundaries (Home Affairs Department); neighbouring mainland coasts
+come from Natural Earth (foreign land, fogged). SRTM 30 m gives land elevation, ETOPO1 the sea depth, MODIS
+MCD12Q1 (via NASA GIBS) the land cover, and hk_osm (OpenStreetMap) the rivers, reservoirs and park boundaries.
+
+There is no county tier, no South China Sea inset, no dashed line and no island-label machinery here: Hong Kong
+is one territory of 18 districts, and the only "national" boundary on the map is the land border with the
+mainland (where a district hex meets a foreign hex).
+
+Also saves interim "_world" (grid + projection + per-cell owner/water/cover + pct) so the other builders (and
+build/locate.py) can drop their data onto the same hexes.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from pathlib import Path
+
+from ..core import hk
+from ..core.geo import MAP_HEIGHT_KM, MAP_WIDTH_KM, Shape, ShapeIndex, hk_projection
+from ..core.hexgrid import SQRT3, HexGrid
+from ..core.store import load_interim, save_interim, write_web
+
+REQUIRES = ["hk_boundaries", "natural_earth", "srtm", "etopo", "hk_landcover", "hk_osm"]
+PRODUCES = ["_world", "world.json"]
+
+VERSION = 1
+HEX_RADIUS_KM = 0.5
+
+# Cell owner codes (besides district index >= 0)
+WATER, FOREIGN = -1, -2
+
+NOTICE = {
+    "text": "本地圖僅供個人學習、研究使用。",
+    "boundary": "行政邊界（全港輪廓與 18 個區議會分區）依據民政事務總署開放數據「區界」檔案繪制；"
+    "鄰地（內地海岸）輪廓取自 Natural Earth；鐵路、道路、河流、水塘與郊野公園邊界線形取自 OpenStreetMap"
+    "（© OpenStreetMap contributors，ODbL 1.0），僅作地圖示意。",
+    "sources": ["hk_boundaries", "natural_earth", "hk_osm"],
+}
+
+# --- tables (written to world.json so the frontend and Almanac read one definition) -------------------------
+
+LAND, OCEAN, COAST, LAKE = range(4)
+TIDAL_SEA_SHARE = 0.5  # share of ETOPO samples below 0 m that keeps a sea-centred hex as water
+COAST_DEPTH_M = -200
+WATER_TABLE = [
+    {"id": LAND, "name": "陸地", "rule": "六邊形的 7 個採樣點（中心 + 6 個）中至少 4 個落在區議會分區邊界（民政事務總署）或"
+     "鄰地（Natural Earth）輪廓內；水塘／湖泊輪廓（OpenStreetMap）優先於分區邊界（集水庫為水域）。"},
+    {"id": OCEAN, "name": "遠海", "color": "#1b4266", "rule": "深於 200 米且不與陸地相鄰的海域（ETOPO1 水深）。"},
+    {"id": COAST, "name": "近海", "color": "#2d6d97", "rule": "與陸地六邊形相鄰，或 ETOPO1 平均水深淺於 200 米的海域。"},
+    {"id": LAKE, "name": "水塘／湖泊", "color": "#3a80b0", "rule": "多數採樣點落在 OpenStreetMap 的水塘／湖泊輪廓（船灣淡水湖、"
+     "萬宜水庫、城門水塘等）內的水域六邊形。"},
+]
+
+WATER_NOTE = (
+    "區議會分區輪廓（民政事務總署）與 Natural Earth 鄰地輪廓在邊境一處銜接；重疊處以分區邊界為準（先判分區）。"
+    "水塘／湖泊輪廓（hk_osm，OpenStreetMap）先於分區邊界判定，因此水塘格為水域（水塘／湖泊類），不屬於任何分區。"
+    "ETOPO1 平均高程高於海平面（且不到一半採樣點低於海平面）的海洋六邊形，若至少 4 個相鄰六邊形為陸地，"
+    "或同時與本港和鄰地陸地相鄰，則改為陸地，歸屬相鄰陸地中的多數（邊境附近的狹長水域修正）。"
+    "海洋六邊形的高程為其低於海平面的 ETOPO1 採樣點平均值（即水深）。"
+)
+
+FLAT, HILLS, MOUNTAINS, PEAKS = range(4)
+LAND_MIN_ALT_M = -100  # elevation samples below this inside a land hex are treated as sea floor
+# Thresholds calibrated for Hong Kong's relief (highest point Tai Mo Shan 957 m; much of the territory is
+# 0–400 m hills): chinaciv's China thresholds (85/260/2300/2700 m) assumed a continent.
+RELIEF_FLAT_STD = 50
+RELIEF_HILLS_STD = 170
+RELIEF_MOUNTAIN_MEAN = 500
+RELIEF_PEAK_MEAN = 750
+RELIEF_TABLE = [
+    {"id": FLAT, "name": "平原", "rule": f"六邊形內高程標準差小於 {RELIEF_FLAT_STD} 米。"},
+    {"id": HILLS, "name": "丘陵", "rule": f"高程標準差 ≥ {RELIEF_FLAT_STD} 米。"},
+    {"id": MOUNTAINS, "name": "山地", "rule": f"高程標準差 ≥ {RELIEF_HILLS_STD} 米，或平均高程 ≥ {RELIEF_MOUNTAIN_MEAN} 米。"},
+    {"id": PEAKS, "name": "高山", "rule": f"平均高程 ≥ {RELIEF_PEAK_MEAN} 米（大帽山、大嶼山等山脊）。"},
+]
+RELIEF_NOTE = (
+    "取自 SRTM 30 米地形（每 5 點取 1，約 150 米網格，每個六邊形約 29 個採樣點），只用高程 ≥ −100 米的採樣點，"
+    "海灣和海底不計；若六邊形沒有 SRTM 採樣點則改用 ETOPO1。"
+    f"若六邊形較低的 60% 採樣點是平坦低地（相差不到 40 米且低於 200 米），起伏降低一級（谷底／urban 平原）。"
+    "水域六邊形一律為平原。"
+)
+
+URBAN_MIN_PCT = 20
+# id, key, name, colour, hk_landcover groups, rule. Ids and keys are fixed by docs/DATA_CONTRACTS.md.
+COVER = [
+    (1, "forest_deciduous", "落葉林", "#4f7a35", ["forest_deciduous"], "森林（三類合計）為最大類，且落葉林（落葉針葉林、落葉闊葉林）為最大的森林類型。"),
+    (2, "forest_evergreen", "常綠林", "#2f5a3a", ["forest_evergreen"], "森林為最大類，且常綠林（常綠針葉林、常綠闊葉林）為最大的森林類型。"),
+    (3, "forest_mixed", "混交林", "#43703f", ["forest_mixed"], "森林為最大類，且混交林（含多樹草原，樹木覆蓋 30–60%）為最大的森林類型。"),
+    (4, "scrub", "灌叢與荒草", "#c9b07a", ["scrub"], "灌叢（郁閉灌叢、稀疏灌叢）為最大類。"),
+    (5, "grassland", "草原", "#a9b35a", ["grassland"], "草地與稀樹草原為最大類。"),
+    (6, "pasture", "農林鑲嵌", "#8fb04e", ["pasture"], "耕地與自然植被鑲嵌（小塊農田夾雜林草）為最大類。"),
+    (7, "cropland", "耕地", "#c2b84e", ["cropland"], "耕地為最大類。"),
+    (8, "wetland", "濕地", "#4f8a6e", ["wetland"], "永久濕地為最大類。"),
+    (9, "urban", "城鎮", "#8a8378", ["developed"], f"城市建設用地佔六邊形陸地採樣點的 ≥ {URBAN_MIN_PCT}%（無論其餘為何）。"),
+    (10, "barren", "裸地", "#bfae95", ["barren"], "裸地（岩石、沙灘、裸土）為最大類。"),
+    (11, "ice", "冰雪", "#e8eef2", ["ice"], "永久冰雪為最大類。"),
+]
+COVER_NOTE = (
+    "取自 MODIS MCD12Q1 v061 IGBP 土地覆蓋 2024 年（經 NASA GIBS 以 0.005° 約 500 米像元提供），在每個陸地六邊形內按 "
+    "0.25 千米格點採樣（約 10 個點）。水體與無數據像元不計；份額按其餘陸地點計算並取整到百分比，城鎮閾值按取整後的"
+    "城市建設用地份額判斷。鄰地陸地也有覆蓋類型（霧化顯示），但份額（pct）只給本港陸地六邊形。"
+)
+# Groups competing for the dominant cover (urban is decided by its threshold first). Dict order breaks ties.
+GROUPS = {
+    "forest": ("forest_deciduous", "forest_evergreen", "forest_mixed"), "scrub": ("scrub",), "grassland": ("grassland",),
+    "pasture": ("pasture",), "cropland": ("cropland",), "wetland": ("wetland",), "barren": ("barren",), "ice": ("ice",),
+}
+FOREST_ID = {"forest_deciduous": 1, "forest_evergreen": 2, "forest_mixed": 3}
+GROUP_ID = {"scrub": 4, "grassland": 5, "pasture": 6, "cropland": 7, "wetland": 8, "barren": 10, "ice": 11}
+URBAN_ID = 9
+PCT = {
+    "forest": ("forest_deciduous", "forest_evergreen", "forest_mixed"), "crop": ("cropland",), "pasture": ("pasture",),
+    "grass": ("grassland",), "shrub": ("scrub",), "wetland": ("wetland",), "developed": ("developed",),
+}
+NOT_LAND = ("water", "nodata")
+COVER_STEP_KM = 0.25
+
+BOUNDARY_NOTE = (
+    "本圖的「國界」即本港與內地的陸路邊境（深圳河、深圳灣及各邊境管制站一帶）：分區陸地六邊形與境外陸地六邊形"
+    "相鄰的邊即邊境線（六邊形網格上的近似）。海上邊界不在本圖繪制。"
+)
+
+
+def classify_relief(mean: float, std: float) -> int:
+    if mean >= RELIEF_PEAK_MEAN:
+        return PEAKS
+    if std >= RELIEF_HILLS_STD or mean >= RELIEF_MOUNTAIN_MEAN:
+        return MOUNTAINS
+    if std >= RELIEF_FLAT_STD:
+        return HILLS
+    return FLAT
+
+
+def is_valley_floor(samples: list) -> bool:
+    """True when the lower 60% of a hex's land samples is flat lowland (within 40 m, under 200 m): the hex is mostly
+    valley floor / regraded urban land even if a range at its edge makes the whole hex look hilly."""
+    if len(samples) < 6:
+        return False
+    v = sorted(samples)
+    lo = v[: max(3, int(len(v) * 0.6))]
+    return lo[-1] < 200 and lo[-1] - lo[0] < 40
+
+
+def dominant_cover(counts: Counter, land: int) -> int:
+    """Cover id for a hex from its land-cover group counts (land = points that are not water or no-data)."""
+    if not land:
+        return 0
+    if round(100 * counts["developed"] / land) >= URBAN_MIN_PCT:  # same rounding as pct.developed
+        return URBAN_ID
+    best, best_n = None, 0
+    for g, members in GROUPS.items():
+        n = sum(counts[m] for m in members)
+        if n > best_n:
+            best, best_n = g, n
+    if best is None:
+        return 0  # only developed land below the urban threshold
+    if best == "forest":
+        return FOREST_ID[max(GROUPS["forest"], key=lambda m: counts[m])]
+    return GROUP_ID[best]
+
+
+def simplify(points: list, min_km: float) -> list:
+    out = [points[0]]
+    for p in points[1:-1]:
+        if math.dist(p, out[-1]) >= min_km:
+            out.append(p)
+    out.append(points[-1])
+    return out
+
+
+def clip_segment(p, q, w, h):
+    """Liang–Barsky: the part of segment p→q inside [0,w]×[0,h], or None."""
+    (x0, y0), (x1, y1) = p, q
+    dx, dy = x1 - x0, y1 - y0
+    t0, t1 = 0.0, 1.0
+    for pk, qk in ((-dx, x0), (dx, w - x0), (-dy, y0), (dy, h - y0)):
+        if pk == 0:
+            if qk < 0:
+                return None
+            continue
+        t = qk / pk
+        if pk < 0:
+            t0 = max(t0, t)
+        else:
+            t1 = min(t1, t)
+        if t0 > t1:
+            return None
+    return (x0 + t0 * dx, y0 + t0 * dy), (x0 + t1 * dx, y0 + t1 * dy)
+
+
+def clip_polyline(pts, w, h):
+    """Split a polyline into the pieces that lie inside the map rectangle."""
+    pieces, cur = [], []
+    for p, q in zip(pts, pts[1:]):
+        seg = clip_segment(p, q, w, h)
+        if seg is None:
+            if len(cur) >= 2:
+                pieces.append(cur)
+            cur = []
+            continue
+        a, b = seg
+        if cur and math.dist(cur[-1], a) < 1e-9:
+            cur.append(b)
+        else:
+            if len(cur) >= 2:
+                pieces.append(cur)
+            cur = [a, b]
+        if b != q:  # left the map inside this segment
+            pieces.append(cur)
+            cur = []
+    if len(cur) >= 2:
+        pieces.append(cur)
+    return pieces
+
+
+def join_lines(lines: list, tol: float = 0.3) -> list:
+    """Greedily join polylines whose ends are within `tol` km (same as chinaciv's, tighter for HK scale)."""
+    out = [list(l) for l in lines if len(l) >= 2]
+    merged = True
+    while merged and len(out) > 1:
+        merged = False
+        for a in range(len(out)):
+            for b in range(a + 1, len(out)):
+                la, lb = out[a], out[b]
+                if math.dist(la[-1], lb[0]) <= tol:
+                    out[a] = la + lb[1:]
+                    out.pop(b)
+                    merged = True
+                    break
+                if math.dist(la[-1], lb[-1]) <= tol:
+                    out[a] = la + lb[::-1][1:]
+                    out.pop(b)
+                    merged = True
+                    break
+                if math.dist(la[0], lb[0]) <= tol:
+                    out[a] = lb[::-1][:-1] + la
+                    out.pop(b)
+                    merged = True
+                    break
+                if math.dist(la[0], lb[-1]) <= tol:
+                    out[a] = lb[:-1] + la
+                    out.pop(b)
+                    merged = True
+                    break
+            if merged:
+                break
+    return out
+
+
+def hex_lattice(radius: float, step: float) -> list:
+    """Offsets of a square lattice (spacing `step`) that fall inside a pointy-top hex."""
+    half_w = SQRT3 / 2 * radius
+    n = int(radius // step) + 1
+    out = []
+    for iy in range(-n, n + 1):
+        for ix in range(-n, n + 1):
+            x, y = (ix + 0.5) * step, (iy + 0.5) * step
+            if abs(x) <= half_w and abs(y) <= radius - abs(x) / SQRT3:
+                out.append((x, y))
+    return out
+
+
+def majority(values: list, centre) -> object:
+    """Most common value; ties go to `centre` if it is among the tied, else to the first seen."""
+    counts = Counter(values)
+    top = max(counts.values())
+    tied = [v for v in counts if counts[v] == top]
+    return centre if centre in tied else tied[0]
+
+
+def flat(pts, nd: int = 1) -> list:
+    return [round(v, nd) for p in pts for v in p]
+
+
+def build() -> None:
+    bounds = load_interim("hk_boundaries")
+    ne = load_interim("natural_earth")
+    srtm = load_interim("srtm")
+    etopo = load_interim("etopo")
+    lc = load_interim("hk_landcover")
+    osm = load_interim("hk_osm")
+
+    districts = sorted(bounds["districts"], key=lambda d: d["code"])
+    codes = [d["code"] for d in districts]
+    if codes != hk.codes():
+        raise ValueError(f"world: district codes {codes} != core/hk {hk.codes()}")
+    didx = {c: k for k, c in enumerate(codes)}
+
+    proj = hk_projection()
+    width, height = MAP_WIDTH_KM, MAP_HEIGHT_KM
+    grid = HexGrid.covering(width, height, HEX_RADIUS_KM)
+    print(f"    grid {grid.cols}×{grid.rows} = {grid.size} hexes of {HEX_RADIUS_KM:g} km")
+
+    def shape(rings):
+        return Shape([[proj(lon, lat) for lon, lat in r] for r in rings])
+
+    dist_idx = ShapeIndex([shape(d["rings"]) for d in districts], cell_km=5.0)
+    foreign_idx = ShapeIndex([shape(c["rings"]) for c in ne["countries"]], cell_km=20.0)
+    lake_shapes = [shape(l["rings"]) for l in osm["lakes"]]
+    lake_idx = ShapeIndex(lake_shapes, cell_km=2.0)
+
+    # --- elevation statistics per hex ---------------------------------------------------------------
+    # SRTM (150 m grid) is the land DEM; ETOPO1 (1 arc-min) supplies sea depth and fills gaps.
+    stats_all = [[0, 0.0, 0.0] for _ in range(grid.size)]
+    stats_land = [[0, 0.0, 0.0] for _ in range(grid.size)]
+    samples_land = [[] for _ in range(grid.size)]
+    below_sea = [0] * grid.size
+    below_sum = [0.0] * grid.size
+    for lat, lon, alt in zip(srtm["lat"], srtm["lon"], srtm["alt"]):
+        i = grid.cell_at(*proj(lon, lat))
+        if i < 0:
+            continue
+        for st in (stats_all[i], stats_land[i]) if alt >= LAND_MIN_ALT_M else (stats_all[i],):
+            st[0] += 1
+            st[1] += alt
+            st[2] += alt * alt
+        if alt >= LAND_MIN_ALT_M:
+            samples_land[i].append(alt)
+    for lat, lon, alt in zip(etopo["lat"], etopo["lon"], etopo["alt"]):
+        i = grid.cell_at(*proj(lon, lat))
+        if i < 0:
+            continue
+        if alt < 0:
+            below_sea[i] += 1
+            below_sum[i] += alt
+        st = stats_all[i]
+        st[0] += 1
+        st[1] += alt
+        st[2] += alt * alt
+
+    def sea_share(i):
+        return below_sea[i] / stats_all[i][0] if stats_all[i][0] else 0.0
+
+    def mean_std(st):
+        n, s1, s2 = st
+        if not n:
+            return None, None
+        m = s1 / n
+        return m, math.sqrt(max(0.0, s2 / n - m * m))
+
+    # --- ownership: majority of 7 sample points ---------------------------------------------------------
+    # The centre plus six points 60% of the way to each corner. Each point is lake, a district (tested before
+    # any Natural Earth country), foreign land or other water; the majority decides (the centre breaks ties).
+    # The HAD district polygons include the water inside district boundaries (maritime districts), so a point
+    # counts as district/foreign land only when the MODIS raster does not call it water.
+    offsets = [(0.0, 0.0)] + [
+        (0.6 * HEX_RADIUS_KM * math.cos(math.radians(60 * k - 30)), 0.6 * HEX_RADIUS_KM * math.sin(math.radians(60 * k - 30)))
+        for k in range(6)
+    ]
+    ow_rows, ow_legend = lc["rows"], lc["legend"]
+    ow_lon0, ow_lat0, ow_dlon, ow_dlat = lc["lon0"], lc["lat0"], lc["dlon"], lc["dlat"]
+    ow_ncols, ow_nrows = lc["cols"], len(ow_rows)
+    ow_groups = lc["groups"]
+
+    def modis_water(lon: float, lat: float) -> bool:
+        col = round((lon - ow_lon0) / ow_dlon)
+        row = round((lat - ow_lat0) / ow_dlat)
+        if not (0 <= col < ow_ncols and 0 <= row < ow_nrows):
+            return False
+        ch = ow_rows[row][col]
+        return ow_groups.get(str(ow_legend.get(ch, 0)), "nodata") == "water"
+
+    owner = [WATER] * grid.size
+    water = [OCEAN] * grid.size
+    for i in range(grid.size):
+        cx, cy = grid.center(*grid.col_row(i))
+        kinds = []
+        for dx, dy in offsets:
+            x, y = cx + dx, cy + dy
+            if lake_idx.locate(x, y) >= 0:
+                kinds.append("lake")
+                continue
+            lon, lat = proj.inverse(x, y)
+            if modis_water(lon, lat):
+                kinds.append("sea")
+                continue
+            if (s := dist_idx.locate(x, y)) >= 0:
+                kinds.append(s)
+            elif foreign_idx.locate(x, y) >= 0:
+                kinds.append(FOREIGN)
+            else:
+                kinds.append("sea")
+        land = [k for k in kinds if not isinstance(k, str)]
+        m_all, _ = mean_std(stats_all[i])
+        tidal = kinds[0] == "sea" and m_all is not None and (m_all <= 0 or sea_share(i) >= TIDAL_SEA_SHARE)
+        if len(land) * 2 > len(kinds) and not tidal:
+            hk_cells = [k for k in land if k >= 0]
+            n_foreign = len(land) - len(hk_cells)
+            if len(hk_cells) > n_foreign or (len(hk_cells) == n_foreign and kinds[0] != FOREIGN):
+                owner[i] = majority(hk_cells, kinds[0])
+            else:
+                owner[i] = FOREIGN
+            water[i] = LAND
+        else:
+            wet = [k for k in kinds if isinstance(k, str)]
+            above_sea = m_all is not None and m_all > 0
+            lakeish = "lake" in wet and (above_sea or majority(wet, kinds[0] if kinds[0] in wet else "lake") == "lake")
+            water[i] = LAKE if lakeish else OCEAN
+
+    # Sliver fix: district and Natural Earth outlines don't meet exactly at the border, leaving water hexes on
+    # land. A non-lake water hex whose elevation mean is above sea level becomes land if at least 4 of its
+    # neighbours are land, or if it touches both HK and foreign land. It takes its land neighbours' majority.
+    slivers = []
+    for i in range(grid.size):
+        if water[i] != OCEAN:
+            continue
+        m, _ = mean_std(stats_all[i])
+        land_nb = [owner[j] for j in grid.neighbours(i) if water[j] == LAND]
+        border = FOREIGN in land_nb and any(o >= 0 for o in land_nb)
+        if m is not None and m > 0 and sea_share(i) < TIDAL_SEA_SHARE and (len(land_nb) >= 4 or border):
+            slivers.append((i, Counter(land_nb).most_common(1)[0][0]))
+    for i, o in slivers:
+        owner[i], water[i] = o, LAND
+    print(f"    {len(slivers)} sliver water hexes turned into land")
+
+    # --- elevation, water depth classes and relief -------------------------------------------------------
+    elev = [0] * grid.size
+    relief = [FLAT] * grid.size
+    elev_max = [0] * grid.size
+    valley_floor = 0
+    no_elev = 0
+    for i in range(grid.size):
+        if water[i] == LAND:
+            m, sd = mean_std(stats_land[i])
+            if m is None:
+                m, sd = mean_std(stats_all[i])
+                m = None if m is None else max(m, 0.0)
+            if m is None:
+                no_elev += 1
+                continue  # elev 0, flat
+            elev[i] = round(m)
+            relief[i] = classify_relief(max(m, 0.0), sd)
+            if relief[i] in (HILLS, MOUNTAINS) and is_valley_floor(samples_land[i]):
+                relief[i] -= 1
+                valley_floor += 1
+            if samples_land[i]:
+                elev_max[i] = min(9000, max(0, round(max(samples_land[i]))))
+        else:
+            m, _ = mean_std(stats_all[i])
+            if m is None:
+                no_elev += 1
+                elev[i] = -4000
+            elif water[i] != LAKE and below_sea[i]:
+                elev[i] = round(below_sum[i] / below_sea[i])  # sea: mean depth of the samples under water
+            else:
+                elev[i] = min(round(m), 0)
+            if water[i] == OCEAN:
+                near_land = any(water[j] == LAND for j in grid.neighbours(i))
+                water[i] = COAST if near_land or elev[i] > COAST_DEPTH_M else OCEAN
+    print(f"    {no_elev} hexes without elevation samples; {valley_floor} valley-floor hexes eased one relief class")
+
+    # --- land cover from hk_landcover (lon/lat raster) ----------------------------------------------------
+    rows, legend = lc["rows"], lc["legend"]
+    groups = lc["groups"]
+    group_of_char = {ch: groups.get(str(code), "nodata") for ch, code in legend.items()}
+    lon0, lat0, dlon, dlat = lc["lon0"], lc["lat0"], lc["dlon"], lc["dlat"]
+    ncols, nrows = lc["cols"], len(rows)
+    lattice = hex_lattice(HEX_RADIUS_KM, COVER_STEP_KM)
+    cover = [0] * grid.size
+    pct = {k: [0] * grid.size for k in PCT}
+    no_cover = 0
+    for i in range(grid.size):
+        if water[i] != LAND:
+            continue
+        cx, cy = grid.center(*grid.col_row(i))
+        lo_c, la_c = proj.inverse(cx, cy)
+        lo_x, la_x = proj.inverse(cx + 0.05, cy)
+        lo_y, la_y = proj.inverse(cx, cy + 0.05)
+        a, b, c_, d = (lo_x - lo_c) / 0.05, (lo_y - lo_c) / 0.05, (la_x - la_c) / 0.05, (la_y - la_c) / 0.05
+        counts: Counter = Counter()
+        for ox, oy in lattice:
+            lon = lo_c + a * ox + b * oy
+            lat = la_c + c_ * ox + d * oy
+            col, row = round((lon - lon0) / dlon), round((lat - lat0) / dlat)
+            if 0 <= col < ncols and 0 <= row < nrows:
+                counts[group_of_char.get(rows[row][col], "nodata")] += 1
+        land_pts = sum(n for g, n in counts.items() if g not in NOT_LAND)
+        cover[i] = dominant_cover(counts, land_pts)
+        if owner[i] < 0:
+            continue  # foreign land: cover (fogged) but no shares
+        if not land_pts:
+            no_cover += 1
+            continue
+        for k, members in PCT.items():
+            pct[k][i] = round(100 * sum(counts[m] for m in members) / land_pts)
+    print(f"    {len(lattice)} land-cover points per hex; {no_cover} HK hexes without land-cover samples; "
+          f"urban hexes {sum(1 for i in range(grid.size) if owner[i] >= 0 and cover[i] == URBAN_ID)}")
+
+    # --- rivers (from hk_osm, already clipped to HK and simplified) ----------------------------------------
+    rivers = []
+    for r in osm["rivers"]:
+        pts = [proj(lon, lat) for lon, lat in r["line"]]
+        parts = clip_polyline(pts, width, height)
+        if not parts:
+            continue
+        for piece in parts:
+            if sum(math.dist(a, b) for a, b in zip(piece, piece[1:])) < 0.3:
+                continue
+            rivers.append({"name": r.get("name"), "name_en": r.get("name_en"), "rank": 1,
+                           "pts": flat(simplify(piece, 0.4), 2)})
+    rivers.sort(key=lambda r: (r["name"] or "~", r["name_en"] or ""))
+    print(f"    {len(rivers)} river pieces, {len(osm['rivers'])} source lines")
+
+    # --- reservoir / lake label anchors ---------------------------------------------------------------------
+    lakes = []
+    lake_cells: dict[int, list[int]] = {}
+    for i in range(grid.size):
+        if water[i] == LAKE:
+            k = lake_idx.locate(*grid.center(*grid.col_row(i)))
+            if k >= 0:
+                lake_cells.setdefault(k, []).append(i)
+    for k, cells in lake_cells.items():
+        src = osm["lakes"][k]
+        name = src.get("name") or src.get("name_en")
+        if not name:
+            continue
+        pts = [grid.center(*grid.col_row(i)) for i in cells]
+        mx, my = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+        best = min(pts, key=lambda p: math.dist(p, (mx, my)))
+        lakes.append({"name": name, "name_en": src.get("name_en"), "x": round(best[0], 2), "y": round(best[1], 2),
+                      "cells": len(cells)})
+    lakes.sort(key=lambda l: -l["cells"])
+    print(f"    {len(lakes)} named reservoirs/lakes on the map: {[l['name'] for l in lakes[:8]]}")
+
+    boundary = {"undefined": [], "sections": [], "note": BOUNDARY_NOTE}
+
+    cover_table = [{"id": 0, "key": "none", "name": "無", "rule": "水域，或沒有土地覆蓋陸地採樣點。"}] + [
+        {"id": cid, "key": key, "name": name, "color": color, "groups": grp, "rule": rule}
+        for cid, key, name, color, grp, rule in COVER
+    ]
+    tables = {
+        "water": WATER_TABLE,
+        "relief": RELIEF_TABLE,
+        "cover": cover_table,
+        "notes": {"water": WATER_NOTE, "relief": RELIEF_NOTE, "cover": COVER_NOTE},
+    }
+    states_out = []
+    for d in districts:
+        name_zh, name_en, region = hk.DISTRICTS[d["code"]]
+        states_out.append({"fips": d["code"], "abbr": name_zh, "name": name_zh, "full": name_zh,
+                           "name_en": name_en, "region": region, "kind": hk.KIND, "kind_label": hk.KIND_LABEL})
+    write_web(
+        "world.json",
+        {
+            "version": VERSION,
+            "grid": grid.to_dict(),
+            "width": round(width, 1),
+            "height": round(height, 1),
+            "margin": proj.margin,
+            "projection": proj.to_dict(),
+            "owner": owner,
+            "elev": elev,
+            "elev_max": elev_max,
+            "water": water,
+            "relief": relief,
+            "cover": cover,
+            "pct": pct,
+            "tables": tables,
+            "states": states_out,
+            "rivers": rivers,
+            "lakes": lakes,
+            "boundary": boundary,
+            "notice": NOTICE,
+        },
+    )
+    save_interim(
+        "_world",
+        {
+            "grid": grid.to_dict(),
+            "projection": proj.to_dict(),
+            "owner": owner,
+            "states": codes,
+            "water": water,
+            "cover": cover,
+            "pct": pct,
+        },
+    )
+    sizes = Counter(owner)
+    print("    land hexes per district: " + ", ".join(f"{codes[k]} {sizes[k]}"
+                                                      for k in sorted(range(len(codes)), key=lambda k: -sizes[k])))
+    print(f"    HK land {sum(v for k, v in sizes.items() if k >= 0)}, foreign {sizes[FOREIGN]}, water {sizes[WATER]}")
+
+
+# --- builder check (pipeline/check.py part 3) ----------------------------------------------------------------
+
+
+def is_production_grid(g) -> bool:
+    """True for the fixed HK frame's grid; test fixtures use tiny synthetic grids."""
+    want = HexGrid.covering(MAP_WIDTH_KM, MAP_HEIGHT_KM, HEX_RADIUS_KM)
+    return isinstance(g, dict) and (g.get("cols"), g.get("rows"), g.get("radius")) == (want.cols, want.rows, want.radius)
+
+
+def check(web_dir: Path) -> list[tuple[str, str]]:
+    """HK-specific checks of world.json v1 (the generic shape checks live in pipeline/check.py)."""
+    import json
+
+    p = Path(web_dir) / "world.json"
+    if not p.exists():
+        return [("NOTE", "world.json missing (run: uv run python -m pipeline build world)")]
+    w = json.loads(p.read_text())
+    out: list[tuple[str, str]] = []
+    if w.get("version") != VERSION:
+        return [("FAIL", f"world.json version {w.get('version')!r}, expected {VERSION}")]
+    if not is_production_grid(w.get("grid")):
+        return [("NOTE", f"world.json grid {w.get('grid')} is not the production frame: territory checks skipped")]
+    codes = [s.get("fips") for s in w.get("states", [])]
+    if codes != hk.codes():
+        out.append(("FAIL", f"world.json states must be the 18 district codes in order, got {len(codes)}"))
+    owner = w.get("owner") or []
+    sizes = Counter(owner)
+    missing = [codes[k] for k in range(len(codes)) if not sizes.get(k)]
+    if missing:
+        out.append(("FAIL", f"districts without any land hex: {missing}"))
+    else:
+        out.append(("PASS", f"all {len(codes)} districts own land hexes"))
+    big = sorted(range(len(codes)), key=lambda k: -sizes.get(k, 0))[:3]
+    if {codes[k] for k in big} != {"T", "S", "R"}:  # Islands / Kwai Tsing? — calibrated below from real data
+        out.append(("NOTE", f"largest districts by hexes: {[codes[k] for k in big]}"))
+    if not w.get("boundary", {}).get("note"):
+        out.append(("FAIL", "world.json boundary needs the border note"))
+    notice = w.get("notice") or {}
+    if not notice.get("text") or not notice.get("boundary"):
+        out.append(("FAIL", "world.json notice must carry the study-use notice and the boundary sources"))
+    proj = w.get("projection") or {}
+    if not all(k in proj for k in ("min_x", "max_y", "margin", "lon0", "lat0")):
+        out.append(("FAIL", "world.json projection must carry min_x, max_y, margin, lon0, lat0"))
+    named_zh = {r.get("name") for r in w.get("rivers", [])}
+    named_en = {r.get("name_en") for r in w.get("rivers", [])}
+    if not w.get("rivers"):
+        out.append(("FAIL", "world.json rivers: no rivers on the map"))
+    elif not (any("城門河" in (n or "") for n in named_zh) or any("Shing Mun" in (n or "") for n in named_en)):
+        out.append(("WARN", "no 城門河 / Shing Mun River among the mapped rivers"))
+    else:
+        out.append(("PASS", f"rivers on the map: {len(w['rivers'])} pieces"))
+    lake_names = {l.get("name") for l in w.get("lakes", [])}
+    if not ({"船灣淡水湖", "Plover Cove"} & lake_names or any("Plover" in (n or "") for n in lake_names)):
+        out.append(("WARN", f"no Plover Cove / 船灣淡水湖 among the mapped reservoirs: {sorted(lake_names)[:8]}"))
+    else:
+        out.append(("PASS", f"reservoirs/lakes labelled: {len(w.get('lakes') or [])}"))
+    return out

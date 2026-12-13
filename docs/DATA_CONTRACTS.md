@@ -1,0 +1,310 @@
+# Data contracts (hkciv phase 1)
+
+> hkciv 是 usaciv（Andrej Karpathy，MIT）經 chinaciv 架構再改編的香港版。本文是管線与瀏覽器之間的
+> **數據契約**；設計決定与决策日志見 [HK_PLAN.md](HK_PLAN.md)。
+>
+> * **投影／框架**：等距圓柱投影（原點 114.158°E、22.35°N；`core/geo.py`：`hk_projection()`，92 × 69 地圖公里，
+>   0.5 公里六邊形 → 108 × 93 格）。world.json 版本 **1**，發布 `projection`（`min_x, max_y, margin, lon0, lat0`）。
+>   沒有南海諸島附圖、斷續線、島嶼標注（world.json 無 `inset`/`dash_line`/`islands` 鍵）。
+> * **Id**：分區＝官方一字母區議會分區代號（A–T，無 I/O；沿用 legacy 鍵名 `fips`/`state`/`cbsa`）；
+>   **沒有县級**（world.json 無 `county`/`counties`；站點 `county` 一律 null）。金額單位為**港元（HKD）**。
+> * **檔案**：world, cities, nation, states（即時加載）, resources, infrastructure, wonders, sources。
+>   第一階段不發布 lenses.json / counties.json / citizens.json / districts.json / trade.json / military.json /
+>   disasters.json，瀏覽器不請求它們。
+
+管線（Python）与瀏覽器（web/js）在 `web/data/` 就這些檔案達成一致。改契約先改本文，再改兩邊。所有座標為
+**地圖公里**：等距圓柱投影，原點左上，y **向下**（見 `pipeline/core/geo.py`）。逐格陣列長度為
+`grid.cols * grid.rows`，索引 `row * cols + col`（pointy-top、odd-r，見 `pipeline/core/hexgrid.py` ⇄
+`web/js/hex.js`）。`null` 永遠表示「無數據」，从不以 `0` 代替。
+
+## 管線約定
+
+* **Sources**（`pipeline/sources/*.py`）自動髮現：任何带 `info = SourceInfo(...)` 的 `Source` 子类。
+  `process()` 回傳 dict，可含 `"vintage"`（str）与 `"_files"`（實際用到的 raw 檔案路徑；百科只引用這些）。
+* **Builders**（`pipeline/build/*.py`）自動髮現：带 `REQUIRES`、`PRODUCES` 与 `build()` 的模組；按依賴排序運行。
+  Builder 产生的 interim 以 `_` 开头。無 `build()` 的輔助模組（如 `yields.py`）可以存在。
+* **`_world` interim**（由 `world` 产生）含：`grid`、`projection`（`MapProjection` kwargs：`min_x, max_y, margin,
+  lon0, lat0`）、`owner`、`states`（分區代號，与 world.json states 同序）、`water`、`cover`、`pct`。
+  需要知道格子是否為本港陸地的 builder 必須用 `owner[cell] >= 0`。經緯度→格子用 `build/locate.py` 的 `Locator`。
+* Python **只用標準库**。下載经 `Source.download()`（或 `download_prefix()`），缓存并在 `data/raw/<id>/manifest.json`
+  記錄來源（url、sha256、bytes、retrieved）；`Source.discard(rel_path)` 丢弃緩存中壞掉的檔案。
+* `--offline`（`core.fetch.OFFLINE`、`Source.offline`）下 sources 跳過 discovery 請求、只用最新完整緩存；
+  下載未缓存的檔案 raise `OfflineError`。
+* **Builder checks**：`pipeline/build/` 下任何模組可定義 `check(web_dir: Path) -> list[(level, message)]`，
+  level 為 `PASS`、`NOTE`、`WARN`、`FAIL`。`pipeline check` 在自身檢查後髮現并運行它們（每行以模組名开头）。
+  規則：只讀 `web_dir`；輸出缺失報 **NOTE**（永不 WARN/FAIL）；raise 的 check 報 FAIL。
+
+## world.json
+
+版本 1（HK；`pipeline/build/world.py`，HK_PLAN §2、§5.1）。
+
+```jsonc
+{
+  "version": 1,
+  "grid": {"radius": 0.5, "cols": 108, "rows": 93},
+  "width": 92.0, "height": 69.0, "margin": 10,
+  "projection": {"min_x": -36.0, "max_y": 25.0, "margin": 10.0, "lon0": 114.158, "lat0": 22.35},  // 等距圓柱；讀它，別硬編碼
+  "owner":  [int],   // -1 水域，-2 境外陸地（內地海岸，Natural Earth），>=0 為 states 索引（18 區）
+  "elev":   [int],   // 米。陸地：SRTM 陸地採樣均值；水域：ETOPPO1 水下採樣均值（水深 ≤ 0）；無採樣 -4000
+  "elev_max": [int], // 米，格內最高陸地採樣（水域為 0，上限 9000）；美術用于積雪
+  "water":  [int],   // 0 陸地，1 遠海，2 近岸，3 水塘／湖泊
+  "relief": [int],   // 0 平原，1 丘陵，2 山地，3 高山。水域為 0。谷底放寬規則見 tables.notes.relief
+  "cover":  [int],   // 土地覆蓋 id（見 tables.cover），本港与境外陸地都有；0 = 無（水域、無採樣）
+  "pct": {           // 格內陸地採樣占比，0..100 整數（只給本港陸地格；其他為 0）
+    "forest": [int], "crop": [int], "pasture": [int], "grass": [int], "shrub": [int],
+    "wetland": [int], "developed": [int]
+  },
+  "tables": {        // 名称与規則（繁中；百科／圖例直接打印）
+    "water":  [{"id": 0, "name": "陸地", "rule": "..."}, {"id": 1, "name": "遠海", "color": "#1b4266", "rule": "..."}, ...],
+    "relief": [{"id": 0, "name": "平原", "rule": "..."}, ...],
+    "cover":  [{"id": 1, "key": "forest_deciduous", "name": "落葉林", "color": "#4f7a35", "groups": ["forest_deciduous"], "rule": "..."}, ...],
+    "notes":  {"water": "...", "relief": "...", "cover": "..."}
+  },
+  "states":   [{"fips": "A", "abbr": "中西區", "name": "中西區", "full": "中西區", "name_en": "Central and Western",
+                "region": "HK", "kind": "district", "kind_label": "區議會分區"}],  // 18 區，按代號排序
+  "rivers":   [{"name": "城門河" | null, "name_en": "Shing Mun River" | null, "rank": 1, "pts": [x0, y0, ...]}],
+  "lakes":    [{"name": "船灣淡水湖", "name_en": "...", "x": ..., "y": ..., "cells": 3}],  // 水塘標注錨点
+  "boundary": {"undefined": [], "sections": [], "note": "…"},   // 本港与內地的陸路邊境＝分區陸地格与境外格相鄰的邊
+  "notice": {"text": "本地圖僅供個人學習、研究使用。", "boundary": "…", "sources": ["hk_boundaries", "natural_earth", "hk_osm"]}
+}
+```
+
+屬主：每格 7 個採樣點（中心 + 6 個向角 60% 处）。每點依次判：水塘／湖泊（hk_osm）→ **MODIS 非水**前提下
+分區（民政處區界；分區多邊形含境內水域，故以 MODIS 水體掩膜剔除）→ 境外（Natural Earth，同样剔水）→ 海；
+多数決（中心點破平）。不足半格的水域修正与潮汐海灣規則見 `tables.notes.water`。
+
+覆蓋 id（固定）：0 無 · 1 落葉林 · 2 常綠林 · 3 混交林 · 4 灌叢與荒草 · 5 草原 · 6 農林鑲嵌 · 7 耕地 ·
+8 湿地 · 9 城鎮 · 10 裸地 · 11 冰雪。每格優勢覆蓋＝MODIS MCD12Q1 IGBP 2024（0.005°≈500 米，经 NASA GIBS）
+格內 12 個格點採樣中最大類；`developed` 占比 ≥ 20% 即為城鎮（阈值与 chinaciv 相同，构建时按實際分布校準）。
+
+## cities.json
+
+旗標城市（`pipeline/build/cities.py`，HK_PLAN §5.2）：**18 個區議會分區**，按人口（統計年）降序、null 在後；
+同分按代號。一區同时是 state 与 city，故 `states` 為 [自身代號]。
+
+```jsonc
+{
+  "id": "S",                       // 官方區議會分區代號（legacy 鍵：城市 id = cbsa）
+  "name": "葵青", "full": "葵青", "name_en": "Kwai Tsing", "region": "NT",
+  "kind": "district", "kind_label": "區議會分區",
+  "states": ["S"],
+  "metro": true,                  // 恒 true（legacy 鍵）
+  "capital": false,               // 全 false：香港沒有首都城市（政府總部位於中西區，見 note）
+  "province_capital": false, "capital_label": null,
+  "x": 45.2, "y": 38.1,           // 旗標錨点：分區陸地格的 pole of inaccessibility，地圖公里
+  "cell": 5123,                   // 旗標格：本港陸地（owner >= 0），各區唯一
+  "population": 131200 | null, "population_year": 2025 | null,   // 年中地面人口估计（110-02001）
+  "pop_census_2021": 130000 | null,                              // 2021 年人口普查（DC_21C t_pop）
+  "pop_series": {"2002": …, …, "2025": …},                      // 110-02001 年度序列（人）
+  "employed": 147000 | null,       // 業務機構統計從業人數（215-16002，統計年年平均）
+  "yields": {"food": null, "production": … | null, "gold": … | null, "science": null, "culture": null},
+  "jobs": {"Total": …, "B": …, …, "S": …} | null,   // BESS 行業主類從業人數，或 null
+  "gdp": null, "gdp_year": null, "currency": "HKD",  // 分區 GDP 官方不發布→全 null（note 說明）
+  "gdp_by_industry": null,
+  "growth": 0.0123 | null, "growth_years": [2020, 2025],   // 年中估计 2020→2025
+  "counties": [],                 // 無县級
+  "footprint": [5123, …],         // 排序；分區的全部陸地格（owner == 本區）
+  "ranks": {"population": 5, "gdp": null, "gdp_per_capita": null, "growth": 3, "food": null,
+            "production": 4, "gold": 6, "science": null, "culture": null},
+  "peers": ["R", …],              // 5 個人口最接近的分區
+  "note": "政府統計處沒有發布分區 GDP…",
+  // --- HK 附加欄位（城市面板／城市界面渲染）---
+  "area_km2": 15.24 | null, "density": 86000 | null,        // 110-02001（2025 年）
+  "dep_ratio": 418 | null, "dep_ratio_year": 2025 | null,   // 110-06833（每千名 15–64 歲人口）
+  "establishments": 12000 | null, "bess_year": 2025 | null, // 215-16002 機構單位數目
+  "census21": {"t_pop": …, "t_ma": …, "ma_hh": …, …} | null // 2021 普查選定指標（DC_21C）
+}
+```
+
+* **旗標格**：按人口降序放置；錨点為分區陸地格的 pole of inaccessibility（BFS 離邊界最深格）。
+* **`footprint`**：owner == 本區的全部格子（分區即州，無需採樣投票）。自身 `cell` 必在其中。
+* **yields**：見 nation.json `yields`（HK_PLAN §4.1、`build/yields.py`）。金币＝從業人數（BESS，公務員除外）；
+  生产力＝製造（C）＋建築地盤（F）從業人數；糧食／科研／文化無分區官方指標→全 null。
+* **`ranks`**：全体分區间，1 = 最大；無值為 null；非 null 排名為 1..N 的排列。
+* **`peers`**：2025 年人口 |log 比| 最小的 5 個分區。
+
+**增長**（cities、states、`nation.nation`）：`growth = pop(2025) / pop(2020) − 1`，`growth_years = [2020, 2025]`
+（均為 110-02001 年中估计）。缺一年或 |增長| > 25% 時為 null。見 `build/growth.py`。
+
+## states.json
+
+18 區（`pipeline/build/states.py`，HK_PLAN §5.4），与 world.json `states` 同序（代號 A–T）。每區一行：
+
+```jsonc
+{
+  "fips": "S", "abbr": "葵青", "name": "葵青", "full": "葵青", "name_en": "Kwai Tsing", "region": "NT",
+  "kind": "district", "kind_label": "區議會分區",
+  "population": … | null, "population_year": … | null, "pop_census_2021": … | null,
+  "employed": … | null, "yields": {…}, "jobs": {…} | null,
+  "gdp": null, "gdp_year": null, "currency": "HKD", "gdp_by_industry": null,
+  "growth": … | null, "growth_years": [2020, 2025] | null,
+  "ranks": {"food": null, …},                    // 在各 yield 有数据的分區间，1 = 最大
+  "label": {"x": …, "y": …, "angle": 0, "size": 4.5} | null,  // 大字區名錨点；size 為建議字高（地圖公里，2–12）
+  "land": {"forest": 0.42, …} | null,            // 土地覆蓋占比（0..1 小数；本區有覆蓋採样的格的 pct 均值）
+  "energy": {"unit": "MW", "total": …, "by_type": {…}, "sites": {…}, "note": "…"} | null,  // resources.json 中本區的发电廠
+  "area_km2": … | null, "density": … | null, "dep_ratio": … | null, "dep_ratio_year": … | null,
+  "note": "…" | null
+}
+```
+
+## nation.json
+
+```jsonc
+{
+  "vintage": "中期人口估计 2025 年；2021 年人口普查；2025 年本地生產總值", "year": 2025, "census_year": 2021,
+  "gdp_vintage": "政府統計處統計表 310-34102（2025 年，按當期市場價格）；三次產業：310-34101（基本價格增加值）",
+  "industry_vintage": "政府統計處統計表 215-16002 業務機構統計（2025 年月度年平均）",
+  "currency": "HKD",
+  "scope": "中華人民共和國香港特別行政區（18 個區議會分區）",
+  "nation": { /* 与城市相同的經濟形状（110-02001 Total 列、DC_21C 陸上總計、215-16002 Total、310-34102/34101） */ },
+  "yields": [{"key": "food", "icon": "y-food", "emoji": "🌾", "label": "糧食", "color": "#7fbf3f",
+              "unit": "persons", "industries": [], "basis": null, "coverage": null,
+              "description": "…暫缺原因…"}],
+  "industries": {"Total": "總計", "B": "採礦及採石", …, "S": "其他服務"},   // BESS 行業主類（繁中）
+  "rule": "…"                                  // 繁中：城市＝18 區、口徑、null 原則
+}
+```
+
+`nation.gdp`＝310-34102 CUR（當期市場價格，港元）；`nation.gdp_by_industry`＝310-34101 基本價格增加值的
+第一／二／三次產業（港元；与 Total 核對，誤差 < 2%）。`nation.pop_series` 不存在（全港序列見 cities 的
+`pop_series` 与 110-02001 Total）。
+
+## resources.json
+
+由 `pipeline/build/resources.py` 从 `hk_energy` interim（GEM GIPT，CC BY 4.0；country-area1 = Hong Kong，
+運行中机组）生成，用 `locate.Locator` 定位。
+
+```jsonc
+{
+  "vintage": "Global Energy Monitor Global Integrated Power Tracker（…版地圖數據）",
+  "rule": "发电廠為 GEM 追踪的全部運行中机组…本港沒有商業礦山與油氣田…",
+  "sources": ["hk_energy"],
+  "types": [{"id": "coal_plant", "name": "煤電廠", "category": "energy", "emoji": "🏭", "icon": "r-coal_plant",
+             "color": "#8a8378", "unit": "MW", "description": "…", "source": "hk_energy"}],
+  "items": [{"type": "gas_plant", "name": "Lamma Power Station", "name_en": "…", "x": …, "y": …, "cell": 9830,
+             "value": 2000, "detail": "投產 1982；中華电力", "state": "T", "county": null, "cbsa": "T"}],
+  "summary": {"note": "…", "national": {"gas_plant": {"count": 2, "value": 4000, "unit": "MW"}},
+              "states": {"T": {"gas_plant": {"count": 1, "value": 2000, "unit": "MW"}}}}
+}
+```
+
+* `state`＝站點所在分區代號；`county` 恒 null；`cbsa`＝分區代號。
+* `value` 單位：MW（铭牌容量，運行中机组合計）。無值為 null，从不為 0。
+* 只有有站點的類型才列入 `types`。本階段只有发电廠（無礦山、無油氣田——rule 已說明）。
+
+## 可選地圖層檔案
+
+以下檔案皆為**可選**：應用与 `check` 沒有它們也能運行，各自 owning builder 的 `check(web_dir)` 校驗自己的檔案。
+共同規則：
+
+* 頂層总有的鍵：`"version"`、`"vintage"`（字串或 `{part: 字串}`）、`"sources"`（sources.json 的 id）。
+* `cell`＝world.json 格索引（pointy-top odd-r，`row * cols + col`）；站點的 `cell` 為本港陸地格（`owner >= 0`），
+  特別注明者除外。`x`、`y`＝地圖公里。`county` 恒 null；`cbsa`＝cities.json 的分區代號；`state`＝分區代號。
+* 金額為**港元**；占比為 0..1 小数；`null`＝未知，从不為 0。
+* 選取規則以文字發布在檔案内（`rule`/`rules`），供 UI 与百科引用。
+* **加載**（瀏覽器）：`infrastructure` 与 `wonders` 在首幀後立即加載（各保持 **< ~300 kB**）。
+
+### infrastructure.json（即時加載）
+
+地塊改良（HK，HK_PLAN §5.5）：铁路与道路柵格化到六邊形連線（無折線），加上機場与港口站點。
+由 `pipeline/build/infrastructure.py` 从 `hk_osm`（OpenStreetMap via Overpass，ODbL，裁剪到區界）生成。
+
+```jsonc
+{
+  "version": 1,
+  "vintage": {"roads": "OpenStreetMap contributors, Overpass extract …", "rail": "…", "ports": "…", "airports": "…"},
+  "sources": ["hk_osm"],
+  "rules": {"roads": "…", "rail": "…", "ports": "…", "airports": "…"},   // 繁中選取規則，UI 引用
+  "notes": {"airports": "AAHK 統計無開放檔案…", "ports": "吞吐量無官方匯總…"},
+  "units": {"passengers": "人次", "cargo_t": "吨", "teu": "标准箱（TEU）", "movements": "架次"},
+  "road_classes": [{"id": "motorway", "name": "高速公路"}, {"id": "trunk", "name": "主幹路"},
+                   {"id": "primary", "name": "主要道路"}, {"id": "secondary", "name": "次要道路"}],
+  "rail_tiers": [{"id": "heavy_rail", "name": "重型鐵路（港鐵、東鐵、西鐵）"},
+                 {"id": "light_rail", "name": "輕鐵（含機場 APM）"}, {"id": "tram", "name": "電車"}],
+  "hubs": {},
+  "port_types": {"coastal": "海岸港口／貨櫃碼頭"},
+  "roads": [[3721, 3722, 0, "青沙公路"]],      // [格a, 格b, 級索引, 路線名或 null]；a < b，相鄰格，唯一對
+  "rail":  [[3721, 3845, 0, "港鐵屯馬綫"]],    // [a, b, 級索引, 線名或 null]；同規則
+  "ports": [{"id": "port-1", "name": "葵青貨櫃碼頭", "label": "…", "type": "coastal", "rank": 1,
+             "cargo_t": null, "foreign_t": null, "teu": null, "year": null,
+             "x": …, "y": …, "cell": 9830, "county": null, "cbsa": "S", "state": "S"}],
+  "airports": [{"id": "HKG", "name": "香港國際機場", "name_en": "…", "city": null, "hub": "L",
+                "passengers": null, "passengers_prev": null, "cargo_t": null, "movements": null,
+                "year": null, "rank": 1, "x": …, "y": …, "cell": …, "county": null, "cbsa": "T", "state": "T"}]
+}
+```
+
+* **連線**相鄰格，至少一端為本港陸地（`owner >= 0`），兩端都非境外（`owner != -2`）。線每 0.25 公里採樣，
+  缺口以六邊形線走補，只擦角的格丢弃。同一對只出現一次，取最高級／級。
+* **铁路級**：見 `rail_tiers`（OSM railway=rail / light_rail / tram；排除 service/disused）。
+  **道路級**：見 `road_classes`（OSM highway=motorway/trunk/primary/secondary）。
+* **機場**：HKIA 一座；旅客吞吐量 null（AAHK 無開放檔案，notes 說明）；`hub: "L"` 為編輯判断（公開事实）。
+* **港口**：OSM 暫無香港的 landuse=port 用地面，本版不顯示港口數置；吞吐量 null（notes 說明）。
+
+### wonders.json（即時加載）
+
+由 `pipeline/build/wonders.py` 从 `hk_osm`（OSM boundary=national_park，重心在境內）与 `hk_ugc`
+（教資會開放數據）生成；`cities.json`（如存在）用于 `cbsa`。版本 **1**（HK）。
+
+```jsonc
+{
+  "version": 1,
+  "vintage": {"parks": "OpenStreetMap contributors, Overpass extract …", "universities": "教資會…"},
+  "sources": ["hk_osm", "hk_ugc"],
+  "rules": [{"id": "country_park", "kind": "natural", "kinds": ["natural"], "year": null, "text": "全部郊野公園…"},
+            {"id": "special_area", …}, {"id": "marine_park", …}, {"id": "geopark", …},
+            {"id": "restricted_area", …}, {"id": "nature_park", …}, {"id": "sssi", …},
+            {"id": "university", "kind": "university", "kinds": ["university"], "year": null, "text": "…"}],
+  "national": {"country_park": 24, "special_area": 7, "marine_park": 8, "geopark": 1, …, "university": 8},
+  "wonders": [{"id": "osm-q7675776", "name": "大欖郊野公園 Tai Lam Country Park", "short": "大欖",
+               "name_en": "Tai Lam Country Park",
+               "kind": "natural", "rule": "country_park", "rank": 1,
+               "metrics": {"area_km2": 32.9, "districts": ["T", "L"], "operator": "漁農自然護理署…", "wikidata": "Q7675776"},
+               "desc": "郊野公園（…）。面積約 32.9 平方公里，涵蓋 2 個區…",
+               "x": …, "y": …, "cell": …, "cells": [5123, …],   // 公園覆蓋的格（保護地暈线用）；大學為 null
+               "county": null, "cbsa": "T", "state": "T", "curated": false, "geo": "osm", "approx": false}],
+  "unplaced": [{"rule": "…", "name": "…", "reason": "…"}]
+}
+```
+
+* 規則（全部為公開清單，無手工挑選）：
+  * `country_park` / `special_area` / `marine_park` / `geopark` / `restricted_area` / `nature_park` / `sssi`：
+    OSM `boundary=national_park` 且重心在境內的關係，按名稱归类；面積由環計算（平方公里），覆蓋分區由格計算。
+  * `university`：教資會資助院校全部八所（官方座標）。
+* 數個奇觀可共享同一格；讀者不應假设一格一奇觀。
+* `cells`：公園的陸地＋水域格（供「保護地」暈线層）；大學為 null。
+
+## sources.json
+
+清單：`{id, title, publisher, homepage, license, description, used_for, vintage, files: [{file, url, retrieved,
+sha256, bytes}], used_by}`。只列地图實際使用的 sources（builder REQUIRES 它，或它有 processed interim）；
+`used_by` 列出讀它的 builder。`vintage` 為字串（逐清單的 vintage dict 以「；」連接）。`files` 只列最新
+`process()` 用到的檔案（`_files`），若無則列全部 manifest 項。
+
+## 瀏覽器模組边界（web/js）
+
+* `world.js`：`prepareWorld(world, cities, extras) → w`，含 `w.grid`、`w.raw`、`w.stateColor[]`、
+  `w.cityByCell: Map<cell, city>`；`applyLens(w, lens, band = null)` 設 `w.colors`/`w.rgb`；
+  导出 `WATER = -1`、`FOREIGN = -2`。
+* `camera.js`：`Camera`，含 `fit()`、`toScreen()`、`toWorld()`、`zoomAt()`、`panBy()`、`centerOn()`、
+  `flyTo(x, y, scale, ms)`、`step(dt)`、`view()`。
+* `render/*`：地图繪制与旗標。`main.js` 持有輸入、狀態与接線。`ui/*` 持有 DOM 面板。
+* `state` 物件（`main.js` 持有，`render/*` 讀）：`cities`、`lens`、`band`、`hoverCell`、`selectedCity`、
+  `selectedState`、`showResources`。
+* `render/snapshot.js`：`renderToCanvas(target, cam, w, state, nation, opts)` 離屏繪制完整幀（分享圖、OG 卡）。
+
+## 瀏覽器扩展 API（window.__app；main.js「extension API」、app/api.js）
+
+扩展位于 `web/js/ext/<name>/index.js`，导出 `install(app)`；`ext/index.js` 加載 `cityView` 与 `layers`。
+API（静态層注冊、hover/click、地圖開關、URL hash、可選狀態与调试把手）与 chinaciv 相同，見
+`docs/DATA_CONTRACTS.md`（chinaciv 版）§「瀏覽器扩展 API」；hkciv 的差異：
+
+* 層 id：`rail`（三級）、`roads`（四級）、`hubs`、`wonders`（＋`protected` 暈线、`plates` 牌子）。
+* `MOTIF_BY_WORD`（ext/layers/model.js）按繁中名稱匹配奇觀母題（郊野公園→forest、海岸公園→coast、地質公園→canyon）。
+* URL：`#city=<分區代號>&view=city` 打開某區的城市界面；`#state=<分區代號或名稱>`。
+
+## 透镜（Lenses）
+
+透镜机制（`ui/lenses.js`、`applyLens`）保留自 usaciv 但闲置：第一階段不發布 lenses.json，透鏡坞与
+「透鏡」百科頁隐藏。第二階段的透镜檔案沿用 usaciv 的 lenses.json 形状
+（`{vintage, groups, lenses: [{id, name, group, unit, format, ramp, domain, values: [per cell]}]}`）。

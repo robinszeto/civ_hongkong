@@ -1,0 +1,15 @@
+data/raw/
+data/interim/
+.venv/
+__pycache__/
+*.pyc
+*.part
+.DS_Store
+.claude/
+out/
+dist/
+usaciv.zip
+._*
+.server.pid
+.server.port
+.server.log
