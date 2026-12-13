@@ -6,7 +6,8 @@ the CSDI portal, which has no open download API). This source queries the public
 same way chinaciv's cn_rail_roads did for China — one small area, so one query per element group instead of
 tiling:
 
-  1. ways:    railway=rail|light_rail|tram, highway=motorway|trunk|primary|secondary,
+  1. ways:    railway=rail|light_rail|tram; highway=motorway|trunk|primary|secondary|tertiary|
+              tertiary_link (ROAD_CLASSES_QUERY; + unclassified/residential when INCLUDE_MINOR_ROADS);
               waterway=river, natural=water, aeroway=runway, landuse=port
      nodes:   railway=station|halt — the MTR / light-rail station dots drawn on the lines
   2. relations: boundary=national_park — the country parks, special areas, marine parks, the UNESCO Global
@@ -83,6 +84,12 @@ SLEEPS = (30, 60, 120, 240, 480, 600, 600)  # seconds between passes
 TOLERANCE_KM = 0.2
 DIGITS = 5
 LAKE_MIN_KM2 = 0.2
+# Road classes fetched: the four main ones plus tertiary / tertiary_link (the fifth road class on the map).
+# INCLUDE_MINOR_ROADS (off by default) also carries unclassified / residential — a several-times-larger web
+# the schematic map does not need; flip it to fetch the full local network.
+INCLUDE_MINOR_ROADS = False
+ROAD_CLASSES_QUERY = ("motorway", "trunk", "primary", "secondary", "tertiary", "tertiary_link") + \
+                     (("unclassified", "residential") if INCLUDE_MINOR_ROADS else ())
 
 # OSM editing error (2021, verified against the OSM API, e.g. way 229341596): four rivers of the
 # Sheung Shui area carry Indian river names in their name tags (平原河 ≠ Ganges, 梧桐河 ≠ Indus,
@@ -123,7 +130,7 @@ def overpass_query(bbox: tuple[float, float, float, float], kind: str) -> str:
         # nodes carry no geometry: plain `out` with the converted tags (the map draws station dots on the lines)
         body = f'node["railway"~"^(station|halt)$"]{b};'
     elif kind == "roads":
-        body = f'way["highway"~"^(motorway|trunk|primary|secondary)$"]{b};'
+        body = f'way["highway"~"^({"|".join(ROAD_CLASSES_QUERY)})$"]{b};'
     else:  # rest: rivers, water, runways, ports
         body = (f'way["waterway"="river"]{b};'
                 f'way["natural"="water"]{b};'
@@ -326,7 +333,7 @@ class HkOsm(Source):
         homepage="https://www.openstreetmap.org/",
         license="© OpenStreetMap contributors，開放數據庫許可協議 ODbL 1.0",
         description="通過 Overpass API 提取 OpenStreetMap 中香港的鐵路（heavy rail／輕鐵／電車三級）、道路"
-        "（motorway／trunk／primary／secondary）、河流、水塘與湖泊（含 multipolygon 關係形）、機場跑道、"
+        "（motorway／trunk／primary／secondary／tertiary／tertiary_link）、河流、水塘與湖泊（含 multipolygon 關係形）、機場跑道、"
         "港口用地，以及 boundary=national_park 的郊野公園、特別地區、海岸公園、世界地質公園與限制地區"
         "（OSM 附漁農自然護理署／郊野公園及海岸公園管理局的運營者標注與 Wikidata 編號）。所有線形裁剪到 18 個區議會"
         "分區邊界（跨境線形如東鐵落馬洲支線止於邊境），平行重複線由地圖建構器自然合併，"
@@ -510,7 +517,7 @@ class HkOsm(Source):
                     rail[tier].append({"name": name, "name_en": name_en, "line": run})
                 continue
             hw = t.get("highway")
-            if hw in ("motorway", "trunk", "primary", "secondary"):
+            if hw in ROAD_CLASSES_QUERY:
                 for run in clip_line(coords):
                     roads[hw].append({"ref": t.get("ref"), "name": name, "name_en": name_en, "line": run})
                 continue

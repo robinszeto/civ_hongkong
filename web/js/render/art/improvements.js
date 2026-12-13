@@ -54,6 +54,7 @@ export const ROAD_MIN_RPX = 5.5; // expressways (Interstates) and conventional m
 export const HSR_MIN_RPX = 5.5; // high-speed rail already at the national view: it is the network that defines the map
 export const RAIL_MIN_RPX = HSR_MIN_RPX; // the rail layer's own threshold (HSR first, conventional rail from ROAD_MIN_RPX)
 export const MAJOR_MIN_RPX = 18; // major highways and secondary rail once hexes are big enough to read them
+export const MINOR_MIN_RPX = 12; // the fifth road class (tertiary / local web): mid zoom in, thinnest
 export const RAIL2_MIN_RPX = 18;
 const DETAIL_RPX = 30; // cobbles, centre dashes, sleepers
 
@@ -153,7 +154,8 @@ function piecesFromPolylines(w, lines, scale) {
  * map draws roads and rail at source fidelity (interchanges, dual carriageways, curving harbour crossings).
  * v1 files (hex links, chinaciv style) fall back to the per-cell curve pieces below.
  * Draw classes: 0 prominent (motorway+trunk / heavy+light rail), 1 thin (primary+secondary / tram),
- * 2 crossing (tunnels and bridges, dashed). `rail_tiers` / `road_classes` ids locate the crossing entries.
+ * 2 crossing (tunnels and bridges, dashed), 3 minor (the fifth class, mid zoom in, thinnest).
+ * `rail_tiers` / `road_classes` ids locate the crossing / tertiary entries.
  */
 export function prepareNetwork(w, infra) {
   const roads0 = Array.isArray(infra?.roads) ? infra.roads : [];
@@ -162,10 +164,13 @@ export function prepareNetwork(w, infra) {
   const roadIds = Array.isArray(infra?.road_classes) ? infra.road_classes.map((t) => t?.id) : [];
   const crossTier = tierIds.indexOf("crossing");
   const crossRoad = roadIds.indexOf("crossing");
+  const tertiaryIdx = roadIds.indexOf("tertiary");
   if (roads0.length && Array.isArray(roads0[0][2])) {
     // v2: polylines [cls, name, line], coords as integers in `coord_scale` map km
     const scale = Number.isFinite(infra?.coord_scale) && infra.coord_scale > 0 ? infra.coord_scale : 1;
-    const roads = roads0.map(([c, name, line]) => [crossRoad >= 0 && c === crossRoad ? 2 : c <= 1 ? 0 : 1, name, line]);
+    // draw classes: 0 interstate, 1 major, 2 crossing (dashed), 3 minor (fifth class, mid zoom in)
+    const roads = roads0.map(([c, name, line]) => [
+      crossRoad >= 0 && c === crossRoad ? 2 : tertiaryIdx >= 0 && c === tertiaryIdx ? 3 : c <= 1 ? 0 : 1, name, line]);
     const rail = rail0.map(([t, name, line]) => [crossTier >= 0 && t === crossTier ? 2 : t <= 1 ? 0 : 1, name, line]);
     // named main-line (heavy + light) rail gets a coloured core per line colour, over the ballast bed
     const railColors = [];
@@ -261,6 +266,16 @@ export function drawRoads(ctx, net, vp, o) {
   strokeAll(ctx, tiles, 2);
   ctx.setLineDash([]);
   ctx.lineCap = "round";
+  // Fifth class (tertiary / local web): the thinnest line, only from mid zoom in, under the paved classes.
+  if (Rpx >= MINOR_MIN_RPX) {
+    const minor = clamp(Rpx * 0.04, 0.7, 2.2);
+    ctx.strokeStyle = "rgba(60,45,28,.4)";
+    ctx.lineWidth = (minor + 0.8) / s;
+    strokeAll(ctx, tiles, 3);
+    ctx.strokeStyle = "#d9c9a8";
+    ctx.lineWidth = minor / s;
+    strokeAll(ctx, tiles, 3);
+  }
   // Major highways: a packed-earth track with a darker rut edge.
   if (Rpx >= MAJOR_MIN_RPX) {
     ctx.strokeStyle = "rgba(74,56,34,.55)";

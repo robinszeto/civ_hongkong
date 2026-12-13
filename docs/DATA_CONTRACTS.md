@@ -202,7 +202,8 @@
   特別注明者除外。`x`、`y`＝地圖公里。`county` 恒 null；`cbsa`＝cities.json 的分區代號；`state`＝分區代號。
 * 金額為**港元**；占比為 0..1 小数；`null`＝未知，从不為 0。
 * 選取規則以文字發布在檔案内（`rule`/`rules`），供 UI 与百科引用。
-* **加載**（瀏覽器）：`infrastructure` 与 `wonders` 在首幀後立即加載（各保持 **< ~300 kB**）。
+* **加載**（瀏覽器）：`infrastructure` 与 `wonders` 在首幀後立即加載（各保持 **< ~350 kB**；infrastructure 加入第五級
+  tertiary／tertiary_link 後約 334 kB——該級以 0.4 km 簡化以控制體積，仍屬單檔即時加載）。
 
 ### infrastructure.json（即時加載）
 
@@ -218,6 +219,7 @@
   "notes": {"airports": "AAHK 統計無開放檔案…", "ports": "吞吐量無官方匯總…"},
   "units": {"passengers": "人次", "cargo_t": "吨", "teu": "标准箱（TEU）", "movements": "架次"},
   "road_classes": [{"id": "motorway", "name": "高速公路"}, {"id": "trunk", "name": "主幹路"},
+                   {"id": "tertiary", "name": "三級道路（含 link）"},
                    {"id": "primary", "name": "主要道路"}, {"id": "secondary", "name": "次要道路"},
                    {"id": "crossing", "name": "隧道／橋樑（虛線示意）"}],
   "rail_tiers": [{"id": "heavy_rail", "name": "重型鐵路（港鐵、東鐵、西鐵）"},
@@ -250,7 +252,7 @@
 * **stations**：OSM railway=station／halt 節點（獨立可選的 Overpass chunk，鏡像故障時缺漏不影響線形），
   投影到地圖 km 並吸附到最近的重型／輕鐵線形（0.45 km 內）；地圖以圓點繪製、懸停顯示站名與所屬線。
 * **铁路級**：見 `rail_tiers`（OSM railway=rail / light_rail / tram；排除 service/disused）。
-  **道路級**：見 `road_classes`（OSM highway=motorway/trunk/primary/secondary）。
+  **道路級**：見 `road_classes`（OSM highway=motorway/trunk/primary/secondary/tertiary/tertiary_link；tertiary 為第五級，以 0.4 km 簡化、最細線寬、自中縮放（MINOR_MIN_RPX=12）才顯示）。
 * **機場**：HKIA 一座；旅客吞吐量 null（AAHK 無開放檔案，notes 說明）；`hub: "L"` 為編輯判断（公開事实）。
 * **港口**：OSM 暫無香港的 landuse=port 用地面，本版不顯示港口數置；吞吐量 null（notes 說明）。
 

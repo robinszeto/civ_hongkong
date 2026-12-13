@@ -43,8 +43,15 @@ ROAD_CLASSES = [
     {"id": "trunk", "name": "主幹路"},
     {"id": "primary", "name": "主要道路"},
     {"id": "secondary", "name": "次要道路"},
+    {"id": "tertiary", "name": "Third-class road (incl. link)"},
     {"id": "crossing", "name": "隧道／橋樑（虛線示意）"},
 ]
+# tertiary / tertiary_link join the ladder as the fifth class; with INCLUDE_MINOR_ROADS the query also
+# carries unclassified / residential, which land in the same fifth class (a toggle, off by default: the
+# residential web is several times the size of the tertiary one and the map is a schematic of the network).
+INCLUDE_MINOR_ROADS = False
+MINOR_QUERY_CLASSES = ("tertiary", "tertiary_link") + (("unclassified", "residential") if INCLUDE_MINOR_ROADS else ())
+TERTIARY_CLASSES = set(MINOR_QUERY_CLASSES)
 RAIL_TIERS = [
     {"id": "heavy_rail", "name": "重型鐵路（港鐵、東鐵、西鐵）"},
     {"id": "light_rail", "name": "輕鐵（含機場 APM）"},
@@ -65,7 +72,7 @@ AIRPORT = {
 PORT_TYPE = "coastal"
 
 RULES = {
-    "roads": "OpenStreetMap 的 highway=motorway／trunk／primary／secondary 線形（Overpass 提取，裁剪到 18 區邊界，"
+    "roads": "OpenStreetMap 的 highway=motorway／trunk／primary／secondary／tertiary／tertiary_link 線形（Overpass 提取，裁剪到 18 區邊界，"
              "0.2 km 簡化），以折線原形保留（v2，不再柵格化到六角），地圖按級別粗細繪製。"
              "隧道／橋樑以「隧道／橋樑」級虛線示意：識別依據為運輸處道路網（第二代）中線之 ELEVATION（負＝地下、"
              "正＝高架橋）按街名對應，或四成以上頂點落入水域者。僅作地圖示意。",
@@ -84,6 +91,39 @@ NOTES = {
 
 
 FOREIGN = -2
+
+
+def _dp_simplify(pts: list[tuple], tol: float) -> list[tuple]:
+    """Douglas–Peucker over map km (the source already simplified at 0.2 km; the fifth road class re-runs
+    at a coarser tolerance so the local web stays inside the load budget)."""
+    if len(pts) < 3:
+        return list(pts)
+    keep = [False] * len(pts)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        a, b = stack.pop()
+        ax, ay = pts[a]
+        bx, by = pts[b]
+        dx, dy = bx - ax, by - ay
+        l2 = dx * dx + dy * dy
+        worst, idx = -1.0, -1
+        for i in range(a + 1, b):
+            px, py = pts[i]
+            d = abs(dy * (px - ax) - dx * (py - ay)) / math.sqrt(l2) if l2 else math.hypot(px - ax, py - ay)
+            if d > worst:
+                worst, idx = d, i
+        if worst > tol:
+            keep[idx] = True
+            stack += [(a, idx), (idx, b)]
+    return [p for p, k in zip(pts, keep) if k]
+
+
+def _road_tolerance(f: dict) -> float | None:
+    """Per-feature simplification tolerance: the fifth road class (tertiary and links) at 0.4 km."""
+    return 0.4 if f.get("class") in TERTIARY_CLASSES else None
+
+
 # A stretch is a crossing (tunnel / bridge) when it runs over the water between land: five consecutive
 # vertices on water hexes (≈1 km of continuous water), or — for a long open-water span — 60% of its
 # vertices on water. A coastal road whose hex centres merely graze the seaward side keeps solid runs.
@@ -179,7 +219,8 @@ def _near_elev(bucket: dict, x: float, y: float, tol: float, en: str, zh: str) -
 
 def polylines(grid: HexGrid, proj, owner: list[int], features, cls_of_feature, label_of_feature,
               crossing_cls: int | None = None, cross_of_feature=None, keep_names: bool = False,
-              elev_bucket: dict | None = None) -> list[list]:
+              elev_bucket: dict | None = None, net_grid: HexGrid | None = None,
+              net_owner: list[int] | None = None, tolerance_of_feature=None) -> list[list]:
     """Entries [cls/tier, name, [x0, y0, x1, y1, …]] in map km on the COORD_SCALE_KM grid: the source lines
     projected and joined into continuous chains per class, so the map draws roads and rail at source
     fidelity. A stretch is a `crossing_cls` crossing (drawn dashed) when it runs over water (a continuous
@@ -195,17 +236,19 @@ def polylines(grid: HexGrid, proj, owner: list[int], features, cls_of_feature, l
         """(longest run of consecutive water vertices, share of water vertices, median land-neighbour count
         of the water hexes). A coastal road hugs the shore: its seaward hexes still touch land inland (2-4
         land neighbours). A bridge or tunnel over the harbour runs over open water: its hexes touch little
-        or no land (0-1). The median separates the two where a share or a run alone cannot."""
+        or no land (0-1). The median separates the two where a share or a run alone cannot. Vertex verdicts
+        come from the sub-hex network grid when one is given."""
         best = cur = wet = 0
         land_nbs = []
         for x, y in pts:
-            c = grid.cell_at(x, y)
-            is_wet = c >= 0 and owner[c] < 0
+            c = (net_grid or grid).cell_at(x, y)
+            is_wet = c >= 0 and (net_owner or owner)[c] < 0
             wet += is_wet
             cur = cur + 1 if is_wet else 0
             best = max(best, cur)
             if is_wet:
-                land_nbs.append(sum(1 for j in grid.neighbours(c) if j >= 0 and owner[j] >= 0))
+                ng = net_grid or grid
+                land_nbs.append(sum(1 for j in ng.neighbours(c) if j >= 0 and (net_owner or owner)[j] >= 0))
         median = sorted(land_nbs)[len(land_nbs) // 2] if land_nbs else 99
         return best, (wet * 1.0 / len(pts) if pts else 0.0), median
 
@@ -214,6 +257,10 @@ def polylines(grid: HexGrid, proj, owner: list[int], features, cls_of_feature, l
         if cls is None:
             continue
         pts = [proj(lon, lat) for lon, lat in f["line"]]
+        if tolerance_of_feature is not None:
+            tol = tolerance_of_feature(f)
+            if tol:
+                pts = _dp_simplify(pts, tol)
         if len(pts) < 2:
             continue
         flags = None
@@ -310,6 +357,10 @@ def build() -> None:
     proj = MapProjection(**world["projection"])
     grid = HexGrid(**world["grid"])
     owner = world["owner"]
+    # Sub-hex network grid (world.py): the land / water verdicts for polyline vertices. Older _world files
+    # without it fall back to the terrain grid.
+    net_grid = HexGrid(**world["net_grid"]) if world.get("net_grid") else grid
+    net_owner = world.get("net_owner") or owner
     loc = Locator(world)
 
     # TD underground centreline vertices (tunnels), bucketed for the per-segment join. Flyovers over land
@@ -327,11 +378,12 @@ def build() -> None:
     roads = polylines(grid, proj, owner, osm.get("roads") or [],
                       lambda f: class_idx.get(f.get("class")), road_label,
                       crossing_cls=ROAD_CROSSING, cross_of_feature=road_crossing_fn(td),
-                      elev_bucket=elev_bucket)
+                      elev_bucket=elev_bucket, net_grid=net_grid, net_owner=net_owner,
+                      tolerance_of_feature=_road_tolerance)
     rail_feats = [dict(f, _tier=f.get("tier", 0)) for f in osm.get("rail") or []]
     rail = polylines(grid, proj, owner, rail_feats,
                      lambda f: f.get("_tier", 0), lambda f: _clean(f.get("name")),
-                     crossing_cls=RAIL_CROSSING, keep_names=True)
+                     crossing_cls=RAIL_CROSSING, keep_names=True, net_grid=net_grid, net_owner=net_owner)
 
     # quality guard: the emitted network must cover roughly the source kilometres (a dropped or doubled
     # family of lines shows up here; the connectivity guard lives in pipeline/check.py)
@@ -344,7 +396,7 @@ def build() -> None:
         return tot
 
     stats = osm.get("stats") or {}
-    src = {"roads": sum(v.get("km", 0) for k, v in stats.items() if k in ("motorway", "trunk", "primary", "secondary")),
+    src = {"roads": sum(v.get("km", 0) for k, v in stats.items() if k in ("motorway", "trunk", "primary", "secondary", "tertiary", "tertiary_link")),
            "rail": sum(v.get("km", 0) for k, v in stats.items() if k in ("heavy_rail", "light_rail", "tram"))}
     got = {"roads": km_of(roads), "rail": km_of(rail)}
     print(f"    network {got['roads']:.0f} km road / {got['rail']:.0f} km rail (source {src['roads']:.0f} / {src['rail']:.0f})")

@@ -274,61 +274,43 @@ def majority(values: list, centre) -> object:
     return centre if centre in tied else tied[0]
 
 
-def flat(pts, nd: int = 1) -> list:
-    return [round(v, nd) for p in pts for v in p]
+def _mean_std(st):
+    n, s1, s2 = st
+    if not n:
+        return None, None
+    m = s1 / n
+    return m, math.sqrt(max(0.0, s2 / n - m * m))
 
 
-def build() -> None:
-    bounds = load_interim("hk_boundaries")
-    ne = load_interim("natural_earth")
-    srtm = load_interim("srtm")
-    etopo = load_interim("etopo")
-    lc = load_interim("hk_landcover")
-    osm = load_interim("hk_osm")
+# The network layer (roads / rail polylines) classifies its vertices' land / water verdicts on its own grid,
+# 25% finer than the terrain grid: at 0.5 km a hex centre near a shore smooths the coastline enough to put
+# bridge abutments and harbour-edge vertices on the wrong side; 0.375 km keeps them honest. The terrain map
+# itself stays on the 0.5 km grid.
+NETWORK_HEX_RADIUS_KM = HEX_RADIUS_KM * 0.75
 
-    districts = sorted(bounds["districts"], key=lambda d: d["code"])
-    codes = [d["code"] for d in districts]
-    if codes != hk.codes():
-        raise ValueError(f"world: district codes {codes} != core/hk {hk.codes()}")
-    didx = {c: k for k, c in enumerate(codes)}
 
-    proj = hk_projection()
-    width, height = MAP_WIDTH_KM, MAP_HEIGHT_KM
-    grid = HexGrid.covering(width, height, HEX_RADIUS_KM)
-    print(f"    grid {grid.cols}×{grid.rows} = {grid.size} hexes of {HEX_RADIUS_KM:g} km")
-
-    def shape(rings):
-        return Shape([[proj(lon, lat) for lon, lat in r] for r in rings])
-
-    dist_idx = ShapeIndex([shape(d["rings"]) for d in districts], cell_km=5.0)
-    foreign_idx = ShapeIndex([shape(c["rings"]) for c in ne["countries"]], cell_km=20.0)
-    lake_shapes = [shape(l["rings"]) for l in osm["lakes"]]
-    lake_idx = ShapeIndex(lake_shapes, cell_km=2.0)
-
-    # --- elevation statistics per hex ---------------------------------------------------------------
-    # SRTM (150 m grid) is the land DEM; ETOPO1 (1 arc-min) supplies sea depth and fills gaps.
+def rasterise_ownership(grid, radius, proj, srtm, etopo, dist_idx, foreign_idx, lake_idx, modis_water):
+    """Per-cell ownership + water class: majority of 7 sample points (centre plus six at 60% of the radius),
+    lake > MODIS water > district (tested before any Natural Earth country) > foreign > sea; then the sliver
+    fix (border gaps and small isolated MODIS-misread pockets become land; water bodies that open into the
+    sea never do). Returns (owner, water, stats_all, below_sea). Run for the terrain grid and for the finer
+    network grid."""
     stats_all = [[0, 0.0, 0.0] for _ in range(grid.size)]
-    stats_land = [[0, 0.0, 0.0] for _ in range(grid.size)]
-    samples_land = [[] for _ in range(grid.size)]
     below_sea = [0] * grid.size
-    below_sum = [0.0] * grid.size
     for lat, lon, alt in zip(srtm["lat"], srtm["lon"], srtm["alt"]):
         i = grid.cell_at(*proj(lon, lat))
         if i < 0:
             continue
-        for st in (stats_all[i], stats_land[i]) if alt >= LAND_MIN_ALT_M else (stats_all[i],):
-            st[0] += 1
-            st[1] += alt
-            st[2] += alt * alt
-        if alt >= LAND_MIN_ALT_M:
-            samples_land[i].append(alt)
+        st = stats_all[i]
+        st[0] += 1
+        st[1] += alt
+        st[2] += alt * alt
     for lat, lon, alt in zip(etopo["lat"], etopo["lon"], etopo["alt"]):
         i = grid.cell_at(*proj(lon, lat))
         if i < 0:
             continue
         if alt < 0:
             below_sea[i] += 1
-            below_sum[i] += alt
         st = stats_all[i]
         st[0] += 1
         st[1] += alt
@@ -337,35 +319,10 @@ def build() -> None:
     def sea_share(i):
         return below_sea[i] / stats_all[i][0] if stats_all[i][0] else 0.0
 
-    def mean_std(st):
-        n, s1, s2 = st
-        if not n:
-            return None, None
-        m = s1 / n
-        return m, math.sqrt(max(0.0, s2 / n - m * m))
-
-    # --- ownership: majority of 7 sample points ---------------------------------------------------------
-    # The centre plus six points 60% of the way to each corner. Each point is lake, a district (tested before
-    # any Natural Earth country), foreign land or other water; the majority decides (the centre breaks ties).
-    # The HAD district polygons include the water inside district boundaries (maritime districts), so a point
-    # counts as district/foreign land only when the MODIS raster does not call it water.
     offsets = [(0.0, 0.0)] + [
-        (0.6 * HEX_RADIUS_KM * math.cos(math.radians(60 * k - 30)), 0.6 * HEX_RADIUS_KM * math.sin(math.radians(60 * k - 30)))
+        (0.6 * radius * math.cos(math.radians(60 * k - 30)), 0.6 * radius * math.sin(math.radians(60 * k - 30)))
         for k in range(6)
     ]
-    ow_rows, ow_legend = lc["rows"], lc["legend"]
-    ow_lon0, ow_lat0, ow_dlon, ow_dlat = lc["lon0"], lc["lat0"], lc["dlon"], lc["dlat"]
-    ow_ncols, ow_nrows = lc["cols"], len(ow_rows)
-    ow_groups = lc["groups"]
-
-    def modis_water(lon: float, lat: float) -> bool:
-        col = round((lon - ow_lon0) / ow_dlon)
-        row = round((lat - ow_lat0) / ow_dlat)
-        if not (0 <= col < ow_ncols and 0 <= row < ow_nrows):
-            return False
-        ch = ow_rows[row][col]
-        return ow_groups.get(str(ow_legend.get(ch, 0)), "nodata") == "water"
-
     owner = [WATER] * grid.size
     water = [OCEAN] * grid.size
     for i in range(grid.size):
@@ -387,7 +344,7 @@ def build() -> None:
             else:
                 kinds.append("sea")
         land = [k for k in kinds if not isinstance(k, str)]
-        m_all, _ = mean_std(stats_all[i])
+        m_all, _ = _mean_std(stats_all[i])
         tidal = kinds[0] == "sea" and m_all is not None and (m_all <= 0 or sea_share(i) >= TIDAL_SEA_SHARE)
         if len(land) * 2 > len(kinds) and not tidal:
             hk_cells = [k for k in land if k >= 0]
@@ -432,14 +389,90 @@ def build() -> None:
     for i in range(grid.size):
         if water[i] != OCEAN:
             continue
-        m, _ = mean_std(stats_all[i])
+        m, _ = _mean_std(stats_all[i])
         land_nb = [owner[j] for j in grid.neighbours(i) if water[j] == LAND]
         border = FOREIGN in land_nb and any(o >= 0 for o in land_nb)
         if m is not None and m > 0 and sea_share(i) < TIDAL_SEA_SHARE and (border or body_size[body_of[i]] <= SLIVER_BODY_MAX):
             slivers.append((i, Counter(land_nb).most_common(1)[0][0]))
     for i, o in slivers:
         owner[i], water[i] = o, LAND
-    print(f"    {len(slivers)} sliver water hexes turned into land")
+    print(f"    {len(slivers)} sliver water hexes turned into land (r={radius:g} km grid)")
+    return owner, water, stats_all, below_sea
+
+
+def flat(pts, nd: int = 1) -> list:
+    return [round(v, nd) for p in pts for v in p]
+
+
+def build() -> None:
+    bounds = load_interim("hk_boundaries")
+    ne = load_interim("natural_earth")
+    srtm = load_interim("srtm")
+    etopo = load_interim("etopo")
+    lc = load_interim("hk_landcover")
+    osm = load_interim("hk_osm")
+
+    districts = sorted(bounds["districts"], key=lambda d: d["code"])
+    codes = [d["code"] for d in districts]
+    if codes != hk.codes():
+        raise ValueError(f"world: district codes {codes} != core/hk {hk.codes()}")
+    didx = {c: k for k, c in enumerate(codes)}
+
+    proj = hk_projection()
+    width, height = MAP_WIDTH_KM, MAP_HEIGHT_KM
+    grid = HexGrid.covering(width, height, HEX_RADIUS_KM)
+    print(f"    grid {grid.cols}×{grid.rows} = {grid.size} hexes of {HEX_RADIUS_KM:g} km")
+
+    def shape(rings):
+        return Shape([[proj(lon, lat) for lon, lat in r] for r in rings])
+
+    dist_idx = ShapeIndex([shape(d["rings"]) for d in districts], cell_km=5.0)
+    foreign_idx = ShapeIndex([shape(c["rings"]) for c in ne["countries"]], cell_km=20.0)
+    lake_shapes = [shape(l["rings"]) for l in osm["lakes"]]
+    lake_idx = ShapeIndex(lake_shapes, cell_km=2.0)
+
+    # --- elevation statistics per hex (land side) -------------------------------------------------------
+    # SRTM (150 m grid) is the land DEM; ETOPO1 (1 arc-min) supplies sea depth and fills gaps. The ownership
+    # verdicts (and the all-sample stats they need) come from rasterise_ownership below.
+    stats_land = [[0, 0.0, 0.0] for _ in range(grid.size)]
+    samples_land = [[] for _ in range(grid.size)]
+    below_sum = [0.0] * grid.size
+    for lat, lon, alt in zip(srtm["lat"], srtm["lon"], srtm["alt"]):
+        i = grid.cell_at(*proj(lon, lat))
+        if i < 0 or alt < LAND_MIN_ALT_M:
+            continue
+        st = stats_land[i]
+        st[0] += 1
+        st[1] += alt
+        st[2] += alt * alt
+        samples_land[i].append(alt)
+    for lat, lon, alt in zip(etopo["lat"], etopo["lon"], etopo["alt"]):
+        if alt < 0:
+            i = grid.cell_at(*proj(lon, lat))
+            if i >= 0:
+                below_sum[i] += alt
+
+    ow_rows, ow_legend = lc["rows"], lc["legend"]
+    ow_lon0, ow_lat0, ow_dlon, ow_dlat = lc["lon0"], lc["lat0"], lc["dlon"], lc["dlat"]
+    ow_ncols, ow_nrows = lc["cols"], len(ow_rows)
+    ow_groups = lc["groups"]
+
+    def modis_water(lon: float, lat: float) -> bool:
+        col = round((lon - ow_lon0) / ow_dlon)
+        row = round((lat - ow_lat0) / ow_dlat)
+        if not (0 <= col < ow_ncols and 0 <= row < ow_nrows):
+            return False
+        ch = ow_rows[row][col]
+        return ow_groups.get(str(ow_legend.get(ch, 0)), "nodata") == "water"
+
+    owner, water, stats_all, below_sea = rasterise_ownership(
+        grid, HEX_RADIUS_KM, proj, srtm, etopo, dist_idx, foreign_idx, lake_idx, modis_water)
+
+    # Sub-hex network grid (see NETWORK_HEX_RADIUS_KM): the network layer's vertex verdicts.
+    net_grid = HexGrid.covering(width, height, NETWORK_HEX_RADIUS_KM)
+    net_owner, net_water, _, _ = rasterise_ownership(
+        net_grid, NETWORK_HEX_RADIUS_KM, proj, srtm, etopo, dist_idx, foreign_idx, lake_idx, modis_water)
+    print(f"    network grid {net_grid.cols}×{net_grid.rows} = {net_grid.size} hexes of {NETWORK_HEX_RADIUS_KM:g} km")
 
     # --- elevation, water depth classes and relief -------------------------------------------------------
     elev = [0] * grid.size
@@ -449,9 +482,9 @@ def build() -> None:
     no_elev = 0
     for i in range(grid.size):
         if water[i] == LAND:
-            m, sd = mean_std(stats_land[i])
+            m, sd = _mean_std(stats_land[i])
             if m is None:
-                m, sd = mean_std(stats_all[i])
+                m, sd = _mean_std(stats_all[i])
                 m = None if m is None else max(m, 0.0)
             if m is None:
                 no_elev += 1
@@ -464,7 +497,7 @@ def build() -> None:
             if samples_land[i]:
                 elev_max[i] = min(9000, max(0, round(max(samples_land[i]))))
         else:
-            m, _ = mean_std(stats_all[i])
+            m, _ = _mean_std(stats_all[i])
             if m is None:
                 no_elev += 1
                 elev[i] = -4000
@@ -601,6 +634,10 @@ def build() -> None:
             "water": water,
             "cover": cover,
             "pct": pct,
+            # sub-hex grid for the network layer's vertex verdicts (25% finer than the terrain grid)
+            "net_grid": net_grid.to_dict(),
+            "net_owner": net_owner,
+            "net_water": net_water,
         },
     )
     sizes = Counter(owner)
