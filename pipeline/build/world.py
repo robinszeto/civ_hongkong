@@ -59,8 +59,9 @@ WATER_TABLE = [
 WATER_NOTE = (
     "區議會分區輪廓（民政事務總署）與 Natural Earth 鄰地輪廓在邊境一處銜接；重疊處以分區邊界為準（先判分區）。"
     "水塘／湖泊輪廓（hk_osm，OpenStreetMap）先於分區邊界判定，因此水塘格為水域（水塘／湖泊類），不屬於任何分區。"
-    "ETOPO1 平均高程高於海平面（且不到一半採樣點低於海平面）的海洋六邊形，若至少 4 個相鄰六邊形為陸地，"
-    "或同時與本港和鄰地陸地相鄰，則改為陸地，歸屬相鄰陸地中的多數（邊境附近的狹長水域修正）。"
+    "ETOPO1 平均高程高於海平面（且不到一半採樣點低於海平面）的海洋六邊形，若位於邊境帶（同時與本港和鄰地陸地相鄰），"
+    "或所屬水體是陸包圍的孤立小水體（四格以下，MODIS 將陸地誤判為水），則改為陸地，歸屬相鄰陸地中的多數；"
+    "與外海相通的水體（維多利亞港及其航道）一律保留為水域。"
     "海洋六邊形的高程為其低於海平面的 ETOPO1 採樣點平均值（即水深）。"
 )
 
@@ -403,8 +404,30 @@ def build() -> None:
             water[i] = LAKE if lakeish else OCEAN
 
     # Sliver fix: district and Natural Earth outlines don't meet exactly at the border, leaving water hexes on
-    # land. A non-lake water hex whose elevation mean is above sea level becomes land if at least 4 of its
-    # neighbours are land, or if it touches both HK and foreign land. It takes its land neighbours' majority.
+    # land; and the 500 m MODIS raster now and then calls land water. A non-lake water hex whose elevation mean
+    # is above sea level becomes land when it sits in a border gap, or when its water body is a small isolated
+    # pocket (MODIS misread). It takes its land neighbours' majority.
+    # The water-body size is what keeps the fix out of the harbours: a hex in Victoria Harbour or any channel
+    # belongs to a body that opens into the open sea (thousands of hexes), while a sliver or a misread pocket
+    # is a handful of hexes surrounded by land. Filling by "4 land neighbours" alone would dam up the harbour
+    # (in a 1-2 km channel almost every neighbour is land) and close it between Kowloon and Hong Kong Island.
+    body_of: dict[int, int] = {}
+    body_size: dict[int, int] = {}
+    for i in range(grid.size):
+        if water[i] == LAND or i in body_of:
+            continue
+        stack = [i]
+        body_of[i] = i
+        n = 0
+        while stack:
+            u = stack.pop()
+            n += 1
+            for v in grid.neighbours(u):
+                if water[v] != LAND and v not in body_of:
+                    body_of[v] = i
+                    stack.append(v)
+        body_size[i] = n
+    SLIVER_BODY_MAX = 4  # hexes in a water body still treated as a pocket / misread, not open water
     slivers = []
     for i in range(grid.size):
         if water[i] != OCEAN:
@@ -412,7 +435,7 @@ def build() -> None:
         m, _ = mean_std(stats_all[i])
         land_nb = [owner[j] for j in grid.neighbours(i) if water[j] == LAND]
         border = FOREIGN in land_nb and any(o >= 0 for o in land_nb)
-        if m is not None and m > 0 and sea_share(i) < TIDAL_SEA_SHARE and (len(land_nb) >= 4 or border):
+        if m is not None and m > 0 and sea_share(i) < TIDAL_SEA_SHARE and (border or body_size[body_of[i]] <= SLIVER_BODY_MAX):
             slivers.append((i, Counter(land_nb).most_common(1)[0][0]))
     for i, o in slivers:
         owner[i], water[i] = o, LAND

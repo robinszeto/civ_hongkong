@@ -29,11 +29,15 @@ Process
     lines excluded), 1 light rail (railway=light_rail, incl. the airport APM), 2 tram (railway=tram).
     Monorail/narrow-gauge lines are not queried. Peaks are not fetched: OSM maps HK's summits as nodes,
     and no builder consumes them (the terrain art draws massifs from elevation data alone).
-  * Parallel duplicates (double track, dual carriageways) are removed within each class: chains are visited
-    longest first, densified to 0.3 km, and points within ~0.5–1 km of an already kept line of the same class
-    are dropped; remaining runs < 0.8 km are dropped. Kept runs are simplified with Douglas–Peucker at
-    0.4 km tolerance (map km, equirectangular) — the hex grid is 0.5 km, so this is far finer than chinaciv's
-    2 km for its 25 km hexes.
+  * Parallel duplicates (double track, dual carriageways) are NOT cut here: dropping points by proximity to an
+    already-kept chain chopped every road in dense Kowloon at each interchange and approach (the network fell
+    apart into ~80 fragments). Lines closer than the hex grid collapse onto the same hex link when the map
+    builder rasterises them (link-pair dedupe), which removes true duplicates without breaking connectivity.
+    Kept lines are simplified with Douglas–Peucker at 0.4 km tolerance (map km, equirectangular) — the hex grid
+    is 0.5 km, so this is far finer than chinaciv's 2 km for its 25 km hexes.
+  * Crossings (harbour tunnels and bridges such as the Tuen Mun – Chek Lap Kok Tunnel or the
+    Hong Kong–Zhuhai–Macao Bridge link road) are not tagged here: the map builder draws a link as a dashed
+    crossing when one of its two hexes is water, which the cached Overpass geometry already implies.
   * Relation geometry is assembled from member ways (outer rings chained end to end; inner rings kept as
     holes). Parks whose area-weighted centroid falls outside HK (the Shenzhen parks inside the query box)
     are dropped. Park area is the shoelace area of the assembled rings in km².
@@ -72,9 +76,6 @@ REQUEST_TIMEOUT = 300
 ROUNDS = 8  # passes over all mirrors; the public instances are flaky (mail.ru 504s when overloaded)
 SLEEPS = (30, 60, 120, 240, 480, 600, 600)  # seconds between passes
 
-DENSIFY_KM = 0.3
-OCC_CELL_KM = 0.5
-MIN_RUN_KM = 0.8
 TOLERANCE_KM = 0.4
 DIGITS = 5
 LAKE_MIN_KM2 = 0.2
@@ -166,16 +167,6 @@ def _length_km(pts) -> float:
     return sum(math.hypot(x1 - x0, y1 - y0) for (x0, y0), (x1, y1) in zip(pts, pts[1:]))
 
 
-def _densify(pts: list, step: float) -> list:
-    out = [pts[0]]
-    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
-        d = math.hypot(x1 - x0, y1 - y0)
-        n = max(1, math.ceil(d / step))
-        for k in range(1, n + 1):
-            out.append((x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n))
-    return out
-
-
 def _dp(pts: list, tol: float) -> list:
     if len(pts) <= 2:
         return list(pts)
@@ -197,35 +188,6 @@ def _dp(pts: list, tol: float) -> list:
             keep[idx] = True
             stack += [(a, idx), (idx, b)]
     return [p for p, k in zip(pts, keep) if k]
-
-
-def _dedupe_attr(items: list, chains_km: list, cell: float = OCC_CELL_KM, step: float = DENSIFY_KM,
-                 min_run: float = MIN_RUN_KM) -> list[tuple[int, list]]:
-    """Drop parts of chains (equirect km) running along an already kept chain; longest chains first.
-
-    Returns [(item index, kept run)] so the caller can re-attach each run's attributes."""
-    occ: set = set()
-    order = sorted(range(len(chains_km)), key=lambda i: -_length_km(chains_km[i]))
-    out = []
-    for i in order:
-        pts = _densify(chains_km[i], step)
-        cells = [(int(x // cell), int(y // cell)) for x, y in pts]
-        free = [not any((cx + dx, cy + dy) in occ for dx in (-1, 0, 1) for dy in (-1, 0, 1))
-                for (cx, cy) in cells]
-        k = 0
-        while k < len(pts):
-            if not free[k]:
-                k += 1
-                continue
-            j = k
-            while j + 1 < len(pts) and free[j + 1]:
-                j += 1
-            run = pts[k:j + 1]
-            if len(run) >= 2 and _length_km(run) >= min_run:
-                out.append((i, run))
-            k = j + 1
-        occ.update(c for c, p in zip(cells, pts))
-    return out
 
 
 def _assemble_rings(members: list[dict], role: str, tol: float = 2e-5) -> list[list]:
@@ -353,7 +315,8 @@ class HkOsm(Source):
         "（motorway／trunk／primary／secondary）、河流、水塘與湖泊（含 multipolygon 關係形）、機場跑道、"
         "港口用地，以及 boundary=national_park 的郊野公園、特別地區、海岸公園、世界地質公園與限制地區"
         "（OSM 附漁農自然護理署／郊野公園及海岸公園管理局的運營者標注與 Wikidata 編號）。所有線形裁剪到 18 個區議會"
-        "分區邊界（跨境線形如東鐵落馬洲支線止於邊境），平行重複線去重，Douglas-Peucker 0.4 km 簡化。僅作地圖示意，"
+        "分區邊界（跨境線形如東鐵落馬洲支線止於邊境），平行重複線由地圖建構器的六角連線去重自然合併，"
+        "Douglas–Peucker 0.4 km 簡化。僅作地圖示意，"
         "里程為概括後的近似值，不是官方統計。",
         used_for=["鐵路（heavy rail／輕鐵／電車）", "道路", "河流", "水塘與湖泊", "跑道", "港口用地", "郊野公園等奇觀的數置"],
     )
@@ -500,7 +463,7 @@ class HkOsm(Source):
             hw = t.get("highway")
             if hw in ("motorway", "trunk", "primary", "secondary"):
                 for run in clip_line(coords):
-                    roads[hw].append({"ref": t.get("ref"), "name": name, "line": run})
+                    roads[hw].append({"ref": t.get("ref"), "name": name, "name_en": name_en, "line": run})
                 continue
             if t.get("waterway") == "river":
                 if not (name or name_en):
@@ -547,18 +510,18 @@ class HkOsm(Source):
         stats: dict = {}
         tier_names = {0: "heavy_rail", 1: "light_rail", 2: "tram"}
 
-        def dedupe(items: list, tag: str) -> list:
-            chains = [[eq(x, y) for x, y in it["line"]] for it in items]
+        def simplify(items: list, tag: str) -> list:
+            """Douglas–Peucker in map km; parallel duplicates are left to the builder's hex-link dedupe."""
             out = []
-            for i, run in _dedupe_attr(items, chains):
-                ll = [eq.inverse(x, y) for x, y in _dp(run, TOLERANCE_KM)]
-                out.append({**items[i], "line": [[round(x, DIGITS), round(y, DIGITS)] for x, y in ll]})
+            for it in items:
+                ll = [eq.inverse(x, y) for x, y in _dp([eq(x, y) for x, y in it["line"]], TOLERANCE_KM)]
+                out.append({**it, "line": [[round(x, DIGITS), round(y, DIGITS)] for x, y in ll]})
             stats[tag] = {"lines": len(out),
                           "km": round(sum(_length_km([eq(x, y) for x, y in r["line"]]) for r in out))}
             return out
 
-        rail_out = {tier: dedupe(items, tier_names[tier]) for tier, items in rail.items()}
-        roads_out = {hw: dedupe(items, hw) for hw, items in roads.items()}
+        rail_out = {tier: simplify(items, tier_names[tier]) for tier, items in rail.items()}
+        roads_out = {hw: simplify(items, hw) for hw, items in roads.items()}
 
         # rivers: simplify only (they are mostly single, non-parallel lines)
         rivers = [{**it, "line": [[round(x, DIGITS), round(y, DIGITS)] for x, y in

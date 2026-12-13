@@ -218,9 +218,11 @@
   "notes": {"airports": "AAHK 統計無開放檔案…", "ports": "吞吐量無官方匯總…"},
   "units": {"passengers": "人次", "cargo_t": "吨", "teu": "标准箱（TEU）", "movements": "架次"},
   "road_classes": [{"id": "motorway", "name": "高速公路"}, {"id": "trunk", "name": "主幹路"},
-                   {"id": "primary", "name": "主要道路"}, {"id": "secondary", "name": "次要道路"}],
+                   {"id": "primary", "name": "主要道路"}, {"id": "secondary", "name": "次要道路"},
+                   {"id": "crossing", "name": "隧道／橋樑（虛線示意）"}],
   "rail_tiers": [{"id": "heavy_rail", "name": "重型鐵路（港鐵、東鐵、西鐵）"},
-                 {"id": "light_rail", "name": "輕鐵（含機場 APM）"}, {"id": "tram", "name": "電車"}],
+                 {"id": "light_rail", "name": "輕鐵（含機場 APM）"}, {"id": "tram", "name": "電車"},
+                 {"id": "crossing", "name": "隧道／橋樑（虛線示意）"}],
   "hubs": {},
   "port_types": {"coastal": "海岸港口／貨櫃碼頭"},
   "roads": [[3721, 3722, 0, "青沙公路"]],      // [格a, 格b, 級索引, 路線名或 null]；a < b，相鄰格，唯一對
@@ -236,6 +238,8 @@
 
 * **連線**相鄰格，至少一端為本港陸地（`owner >= 0`），兩端都非境外（`owner != -2`）。線每 0.25 公里採樣，
   缺口以六邊形線走補，只擦角的格丢弃。同一對只出現一次，取最高級／級。
+* **crossing 級**：橫跨水面聯絡兩陸的線（港口隧道、橋樑，如屯門－赤鱲角隧道、港珠澳大橋連接路、海底鐵路隧道）
+  以 `crossing` 級／tier 輸出，兩端皆水的連線保留，地圖以虛線示意；僅擦過海岸六角 centre 的道路仍為路面級。
 * **铁路級**：見 `rail_tiers`（OSM railway=rail / light_rail / tram；排除 service/disused）。
   **道路級**：見 `road_classes`（OSM highway=motorway/trunk/primary/secondary）。
 * **機場**：HKIA 一座；旅客吞吐量 null（AAHK 無開放檔案，notes 說明）；`hub: "L"` 為編輯判断（公開事实）。

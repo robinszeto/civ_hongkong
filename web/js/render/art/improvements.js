@@ -26,8 +26,11 @@ const TILE_KM = 300;
 const DIR_COS = [0, 1, 2, 3, 4, 5].map((d) => Math.cos((d * Math.PI) / 3));
 const DIR_SIN = [0, 1, 2, 3, 4, 5].map((d) => Math.sin((d * Math.PI) / 3));
 
-export const ROAD_MIN_RPX = 10; // expressways (Interstates) and conventional main-line rail from the region view ("mid") in
-export const HSR_MIN_RPX = 6.5; // high-speed rail already at the national view: it is the network that defines the map
+// The home view of hkciv's 92 km frame fits at ~6.5-10 px per hex radius depending on the screen, so the
+// network thresholds sit just below that: roads, rail and the airport read as a network from the first frame,
+// the detail passes (kerbs, sleepers, cobbles) wait for hexes big enough to carry them.
+export const ROAD_MIN_RPX = 5.5; // expressways (Interstates) and conventional main-line rail at the home view in
+export const HSR_MIN_RPX = 5.5; // high-speed rail already at the national view: it is the network that defines the map
 export const RAIL_MIN_RPX = HSR_MIN_RPX; // the rail layer's own threshold (HSR first, conventional rail from ROAD_MIN_RPX)
 export const MAJOR_MIN_RPX = 18; // major highways and secondary rail once hexes are big enough to read them
 export const RAIL2_MIN_RPX = 18;
@@ -113,10 +116,13 @@ export function prepareNetwork(w, infra) {
     const rest = tierIds.map((_, k) => k).filter((k) => k !== hsrTier);
     rail = rail.filter((l) => l[2] !== hsrTier).map((l) => [l[0], l[1], Math.min(1, Math.max(0, rest.indexOf(l[2]))), ...l.slice(3)]);
   } else {
-    // hkciv: tiers heavy_rail(0) / light_rail(1) / tram(2) → main-line / main-line / secondary
-    rail = rail.map((l) => [l[0], l[1], l[2] <= 1 ? 0 : 1, ...l.slice(3)]);
-    // road classes: motorway(0)+trunk(1) → prominent (0), primary(2)+secondary(3) → thin (1)
-    roads = roads.map((l) => [l[0], l[1], l[2] <= 1 ? 0 : 1, ...l.slice(3)]);
+    // hkciv: tiers heavy_rail / light_rail / tram / crossing → main / main / secondary / crossing
+    const crossTier = tierIds.indexOf("crossing");
+    rail = rail.map((l) => [l[0], l[1], crossTier >= 0 && l[2] === crossTier ? 2 : l[2] <= 1 ? 0 : 1, ...l.slice(3)]);
+    // road classes: motorway+trunk → prominent (0), primary+secondary → thin (1), crossing → 2
+    const roadIds = Array.isArray(infra?.road_classes) ? infra.road_classes.map((t) => t?.id) : [];
+    const crossRoad = roadIds.indexOf("crossing");
+    roads = roads.map((l) => [l[0], l[1], crossRoad >= 0 && l[2] === crossRoad ? 2 : l[2] <= 1 ? 0 : 1, ...l.slice(3)]);
   }
   const roadLinks = new Map(); // "a,b" → class
   for (const [a, b, cls] of roads) roadLinks.set(a < b ? `${a},${b}` : `${b},${a}`, cls);
@@ -126,8 +132,8 @@ export function prepareNetwork(w, infra) {
   // HSR beside a road shifts to the other side, so expressway, conventional rail and HSR can share a corridor.
   const hsrOff = (a, b) => (roadLinks.has(a < b ? `${a},${b}` : `${b},${a}`) ? -0.2 * R : 0);
   return {
-    roads: buildPieces(w, roads, [1, 0]),
-    rail: buildPieces(w, rail, [1, 0], railOff),
+    roads: buildPieces(w, roads, [1, 0, 2]),
+    rail: buildPieces(w, rail, [1, 0, 2], railOff),
     hsr: hsr.length ? buildPieces(w, hsr.map((l) => [l[0], l[1], 0]), [0], hsrOff) : null,
     roadLinks,
     counts: { roads: roads.length, rail: rail.length, hsr: hsr.length },
@@ -161,11 +167,23 @@ export function drawRoads(ctx, net, vp, o) {
   const tiles = visibleTiles(net.roads, vp, 2 * (o.Rpx / s));
   if (!tiles.length) return;
   const { inter, major } = roadWidths(Rpx);
-  const fade = clamp((Rpx - ROAD_MIN_RPX) / 4, 0.55, 1); // softer while just switched on
+  const fade = clamp((Rpx - ROAD_MIN_RPX) / 2.5, 0.6, 1); // softer while just switched on
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   const a0 = ctx.globalAlpha;
   ctx.globalAlpha = a0 * fade;
+  // Crossings (harbour tunnels and bridges): a thin dashed line — a schematic, not paving.
+  const cross = clamp(Rpx * 0.055, 1.0, 4);
+  ctx.lineCap = "butt";
+  ctx.strokeStyle = "rgba(40,30,18,.5)";
+  ctx.lineWidth = (cross + 1.4) / s;
+  ctx.setLineDash([cross * 1.2 / s, cross * 0.9 / s]);
+  strokeAll(ctx, tiles, 2);
+  ctx.strokeStyle = "#d9cba4";
+  ctx.lineWidth = cross / s;
+  strokeAll(ctx, tiles, 2);
+  ctx.setLineDash([]);
+  ctx.lineCap = "round";
   // Major highways: a packed-earth track with a darker rut edge.
   if (Rpx >= MAJOR_MIN_RPX) {
     ctx.strokeStyle = "rgba(74,56,34,.55)";
@@ -259,13 +277,14 @@ function drawConventionalRail(ctx, net, vp, o) {
   const s = vp.s, Rpx = o.Rpx;
   const tiles = visibleTiles(net.rail, vp, 2 * (Rpx / s));
   if (!tiles.length) return;
-  const fade = clamp((Rpx - ROAD_MIN_RPX) / 4, 0.55, 1);
+  const fade = clamp((Rpx - ROAD_MIN_RPX) / 2.5, 0.6, 1);
   const a0 = ctx.globalAlpha;
   ctx.globalAlpha = a0 * fade;
   ctx.lineJoin = "round";
-  const tiers = Rpx >= RAIL2_MIN_RPX ? [1, 0] : [0];
+  // crossings first (under the surface lines), then secondary, then main-line
+  const tiers = Rpx >= RAIL2_MIN_RPX ? [2, 1, 0] : [2, 0];
   for (const tier of tiers) {
-    const k = tier === 0 ? 1 : 0.72;
+    const k = tier === 0 ? 1 : tier === 1 ? 0.72 : 0.8;
     const tie = clamp(Rpx * 0.11, 2.6, 9) * k; // sleeper length (css px)
     const steel = clamp(Rpx * 0.022, 0.9, 2.4) * k;
     // ballast bed: a pale casing, so the line reads on dark forest as well as on pale plains
@@ -273,6 +292,17 @@ function drawConventionalRail(ctx, net, vp, o) {
     ctx.strokeStyle = Rpx >= 16 ? "rgba(168,154,132,.55)" : "rgba(226,214,190,.5)";
     ctx.lineWidth = (Rpx >= 16 ? tie + 1 : steel + 2.6) / s;
     strokeAll(ctx, tiles, tier);
+    if (tier === 2) {
+      // crossings (harbour tunnels and bridges): dashed steel, no sleepers
+      ctx.lineCap = "butt";
+      ctx.strokeStyle = "#2a2522";
+      ctx.lineWidth = steel / s;
+      ctx.setLineDash([tie * 0.5 / s, tie * 0.5 / s]);
+      strokeAll(ctx, tiles, 2);
+      ctx.setLineDash([]);
+      ctx.lineCap = "round";
+      continue;
+    }
     if (Rpx >= 16) {
       // sleepers: a dashed line as wide as a sleeper is long
       ctx.lineCap = "butt";

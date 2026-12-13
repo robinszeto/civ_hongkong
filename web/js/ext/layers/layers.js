@@ -69,7 +69,7 @@ export function makeLayers(model, on, { tips = {}, app = null } = {}) {
     },
   };
   const hubs = {
-    id: "hubs", z: 65, minRpx: 10,
+    id: "hubs", z: 65, minRpx: 5.5,
     visible: () => !!on.hubs && (m.ports.length > 0 || m.airports.length > 0),
     sig: ver,
     list: (Rpx) => visibleSites(m, "hubs", [...m.ports, ...m.airports], Rpx),

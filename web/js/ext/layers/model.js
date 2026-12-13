@@ -76,7 +76,8 @@ export const SITE_RULES = {
     size: (tier, Rpx) => clamp(Rpx * [1.0, 0.86, 0.72][tier], 13, [66, 58, 50][tier]),
   },
   airport: {
-    minRpx: (tier) => [10, 15, 22, 36, 36][tier],
+    // hkciv's home view fits at ~6.5-10 px per hex radius, so a large hub (HKIA) shows from there in
+    minRpx: (tier) => [5.5, 8, 12, 20, 20][tier],
     size: (tier, Rpx) => clamp(Rpx * [1.0, 0.86, 0.72, 0.62, 0.62][tier], 12, [62, 54, 46, 40, 40][tier]),
   },
   fort: {

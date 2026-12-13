@@ -10,6 +10,12 @@ Road classes (index order = priority on a shared link pair): motorway, trunk, pr
 Rail tiers: 0 heavy rail (MTR heavy rail, East Rail, West Rail), 1 light rail (incl. the airport APM),
 2 tram (Hong Kong Tramways).
 
+A line that runs over the water between land (harbour tunnels and bridges — the Tuen Mun – Chek Lap Kok
+Tunnel, the Hong Kong–Zhuhai–Macao Bridge link road, the harbour-crossing rail tunnels: hexes whose two
+ends are both water) is emitted as the extra "crossing" class/tier, water-water links included, so the line
+spans the water: the map draws those links dashed, as crossings, rather than as paved surface road. A
+coastal road that only grazes a seaward hex centre at its end stays a surface road.
+
 Sites: one airport — Hong Kong International Airport (runway geometry from hk_osm; the Airport Authority's
 official traffic statistics are not available as an open file, so passenger figures are null with a note,
 never 0). Ports: the landuse=port areas OSM carries inside HK (Kwai Tsing's container terminals and public
@@ -19,15 +25,16 @@ cargo working areas); throughput figures are null with a note (no open official 
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from ..core.geo import MapProjection
 from ..core.hexgrid import HexGrid
-from ..core.store import load_interim, write_web
+from ..core.store import load_interim, load_interim_payload, write_web
 from .locate import Locator
 
-REQUIRES = ["_world", "hk_osm", "cities.json"]
+REQUIRES = ["_world", "hk_osm", "hk_td_roads", "cities.json"]
 PRODUCES = ["infrastructure.json"]
 
 VERSION = 1
@@ -39,12 +46,16 @@ ROAD_CLASSES = [
     {"id": "trunk", "name": "主幹路"},
     {"id": "primary", "name": "主要道路"},
     {"id": "secondary", "name": "次要道路"},
+    {"id": "crossing", "name": "隧道／橋樑（虛線示意）"},
 ]
 RAIL_TIERS = [
     {"id": "heavy_rail", "name": "重型鐵路（港鐵、東鐵、西鐵）"},
     {"id": "light_rail", "name": "輕鐵（含機場 APM）"},
     {"id": "tram", "name": "電車"},
+    {"id": "crossing", "name": "隧道／橋樑（虛線示意）"},
 ]
+ROAD_CROSSING = len(ROAD_CLASSES) - 1
+RAIL_CROSSING = len(RAIL_TIERS) - 1
 AIRPORT = {
     "id": "HKG",
     "name": "香港國際機場",
@@ -58,9 +69,11 @@ PORT_TYPE = "coastal"
 
 RULES = {
     "roads": "OpenStreetMap 的 highway=motorway／trunk／primary／secondary 線形（Overpass 提取，裁剪到 18 區邊界，"
-             "平行重複線去重，0.4 km 簡化），柵格化到六邊形相鄰連線；同一連線各級別取最高級別。僅作地圖示意。",
+             "0.4 km 簡化），柵格化到六邊形相鄰連線；同一連線各級別取最高級別，六角網格自然合併平行重複線。"
+             "隧道／橋樑連線以「隧道／橋樑」級虛線示意：識別依據為運輸處道路網（第二代）中線之 ELEVATION（負＝地下、"
+             "正＝高架橋）按街名對應，或橫跨水面聯絡兩陸者；僅擦過海岸六角 centre 的道路仍為路面道路。僅作地圖示意。",
     "rail": "OpenStreetMap 的鐵路線形，分三級：重型鐵路（railway=rail）、輕鐵（railway=light_rail，含機場自動旅客捷運系統 APM）、"
-            "電車（railway=tram）；已排除 service／disused 線路與平行重複線。僅作地圖示意。",
+            "電車（railway=tram）；已排除 service／disused 線路。海底隧道與橋樑連線以「隧道／橋樑」級虛線示意。僅作地圖示意。",
     "airports": "香港僅有一座民用機場（赤鱲角），跑道線形取自 OpenStreetMap；客運吞吐量留空（見 notes）。",
     "ports": "OpenStreetMap 暫無香港的 landuse=port 用地面（way 與 relation 兩種查詢皆無結果；貨櫃碼頭沒有標成此類用地面），"
              "本版不顯示港口數置；吞吐量留空（見 notes）。",
@@ -169,9 +182,17 @@ def links_of(grid: HexGrid, run: list[int]) -> list[tuple[int, int]]:
 FOREIGN = -2
 
 
-def rasterise(grid: HexGrid, proj, owner: list[int], features, cls_of_feature, label_of_feature, name_key):
+def rasterise(grid: HexGrid, proj, owner: list[int], features, cls_of_feature, label_of_feature, name_key,
+              crossing_cls: int | None = None, cross_of_feature=None):
     """Links [a, b, class, name] for a family of lines; lower class wins per pair, names of the winning class
-    are counted and the best (by name_key) is kept."""
+    are counted and the best (by name_key) is kept.
+
+    `crossing_cls`: a line that runs over the water between land (harbour tunnels and bridges — the Tuen Mun –
+    Chek Lap Kok Tunnel, the Hong Kong–Zhuhai–Macao Bridge link road, the harbour-crossing rail tunnels: hexes
+    whose two ends are both water), or one `cross_of_feature` flags as a tunnel / flyover (the Transport
+    Department's ELEVATION tag, joined by street name), is emitted as that class, and its water-water links
+    are kept so the line spans the water; the map draws those links dashed. Surface lines keep the old rule:
+    a link needs at least one land end, and never wins against a surface class."""
     n = len(owner)
     best: dict[tuple[int, int], int] = {}
     names: dict[tuple[int, int], Counter] = defaultdict(Counter)
@@ -185,18 +206,32 @@ def rasterise(grid: HexGrid, proj, owner: list[int], features, cls_of_feature, l
             continue
         name = label_of_feature(f)
         pts = [proj(lon, lat) for lon, lat in f["line"]]
-        for run in sample_cells(grid, pts, keep):
-            for a, b in links_of(grid, run):
+        runs = sample_cells(grid, pts, keep)
+        is_cross = bool(cross_of_feature(f)) if crossing_cls is not None and cross_of_feature else False
+        for run in runs:
+            links = links_of(grid, run)
+            # A crossing (tunnel, bridge, causeway) runs over the water between land: the line has links
+            # whose two ends are both water. A coastal road that only grazes a seaward hex centre at its
+            # end has no such link and stays a surface road.
+            if crossing_cls is not None and not is_cross:
+                is_cross = any(owner[a] < 0 and owner[b] < 0 for a, b in links)
+            for a, b in links:
                 if not (0 <= a < n and 0 <= b < n):
                     continue
-                if owner[a] == FOREIGN or owner[b] == FOREIGN or (owner[a] < 0 and owner[b] < 0):
+                if owner[a] == FOREIGN or owner[b] == FOREIGN:
                     continue
+                if is_cross:
+                    c = crossing_cls
+                else:
+                    if owner[a] < 0 and owner[b] < 0:
+                        continue
+                    c = cls
                 cur = best.get((a, b))
-                if cur is None or cls < cur:
-                    best[(a, b)] = cls
+                if cur is None or c < cur:
+                    best[(a, b)] = c
                     names[(a, b)].clear()
-                    cur = cls
-                if cls == cur and name:
+                    cur = c
+                if c == cur and name:
                     names[(a, b)][name] += 1
     out = []
     for (a, b), cls in sorted(best.items()):
@@ -210,6 +245,49 @@ def _clean(s):
     return s or None
 
 
+def _norm_en(s):
+    """Join key for English street names: case-folded, whitespace-collapsed."""
+    return re.sub(r"\s+", " ", (s or "").strip().casefold())
+
+
+def _norm_zh(s):
+    """Join key for Chinese street names: the CJK characters only (punctuation and spaces differ between
+    sources: 屯門－赤鱲角隧道 vs 屯門赤鱲角隧道)."""
+    return "".join(re.findall(r"[㐀-鿿]", s or ""))
+
+
+def _name_keys(f):
+    """(zh key, en key) of an OSM road feature. OSM carries the two languages joined in `name`
+    ("長青隧道 Cheung Tsing Tunnel") and leaves `name:en` empty, so split the pair."""
+    raw = f.get("name") or ""
+    en = (f.get("name_en") or "").strip() or re.sub(r"\s+", " ", re.sub(r"[㐀-鿿]", " ", raw)).strip()
+    return _norm_zh(raw), _norm_en(en)
+
+
+def road_crossing_fn(td):
+    """hk_td_roads names → predicate on an OSM road feature: True when most of the Transport Department's
+    centreline segments for that street are underground (tunnel) or on a flyover/bridge (ELEVATION != 0), so
+    the OSM way sharing the name is that tunnel / bridge and not a surface street with one raised section.
+    Joined on the English name first, the Chinese name as fallback."""
+    by_en: dict[str, dict] = {}
+    by_zh: dict[str, dict] = {}
+    for rec in (td or {}).get("names") or []:
+        e, z = _norm_en(rec.get("ename")), _norm_zh(rec.get("cname"))
+        if e:
+            by_en.setdefault(e, rec)
+        if z:
+            by_zh.setdefault(z, rec)
+
+    def fn(f):
+        zh, en = _name_keys(f)
+        rec = (by_en.get(en) if en else None) or (by_zh.get(zh) if zh else None)
+        if not rec or not rec.get("n"):
+            return False
+        return (rec.get("nneg", 0) + rec.get("npos", 0)) * 2 >= rec["n"]
+
+    return fn
+
+
 def road_label(f: dict):
     return _clean(f.get("ref")) or _clean(f.get("name"))
 
@@ -217,6 +295,7 @@ def road_label(f: dict):
 def build() -> None:
     world = load_interim("_world")
     osm = load_interim("hk_osm")
+    td = load_interim("hk_td_roads")
     proj = MapProjection(**world["projection"])
     grid = HexGrid(**world["grid"])
     owner = world["owner"]
@@ -225,11 +304,12 @@ def build() -> None:
     class_idx = {c["id"]: i for i, c in enumerate(ROAD_CLASSES)}
     roads = rasterise(grid, proj, owner, osm.get("roads") or [],
                       lambda f: class_idx.get(f.get("class")), road_label,
-                      lambda k, cnt: (-cnt[k], len(k), k))
+                      lambda k, cnt: (-cnt[k], len(k), k), crossing_cls=ROAD_CROSSING,
+                      cross_of_feature=road_crossing_fn(td))
     rail_feats = [dict(f, _tier=f.get("tier", 0)) for f in osm.get("rail") or []]
     rail = rasterise(grid, proj, owner, rail_feats,
                      lambda f: f.get("_tier", 0), lambda f: _clean(f.get("name")),
-                     lambda k, cnt: (-cnt[k], len(k), k))
+                     lambda k, cnt: (-cnt[k], len(k), k), crossing_cls=RAIL_CROSSING)
 
     # --- airport: HKIA, position from the OSM runway geometry ------------------------------------------
     runway_pts = [p for rw in osm.get("runways") or [] for p in rw["line"]]
@@ -270,13 +350,16 @@ def build() -> None:
             "x": xs, "y": ys, "cell": cell, "county": None, "cbsa": loc.city_of(cell), "state": loc.state_of(cell),
         })
 
-    vintage = {"roads": osm.get("vintage"), "rail": osm.get("vintage"),
+    # vintage lives in the interim wrapper, not in the payload load_interim() returns
+    osm_vintage = load_interim_payload("hk_osm").get("vintage")
+    vintage = {"roads": osm_vintage, "rail": osm_vintage,
                "ports": "OpenStreetMap landuse=port（Overpass 提取）",
-               "airports": "OpenStreetMap 跑道線形；機場數置"}
+               "airports": "OpenStreetMap 跑道線形；機場數置",
+               "crossings": load_interim_payload("hk_td_roads").get("vintage")}
     write_web("infrastructure.json", {
         "version": VERSION,
         "vintage": vintage,
-        "sources": ["hk_osm"],
+        "sources": ["hk_osm", "hk_td_roads"],
         "rules": RULES,
         "notes": NOTES,
         "units": {"passengers": "人次", "cargo_t": "噸", "teu": "標準箱（TEU）", "movements": "架次"},
