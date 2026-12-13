@@ -71,8 +71,9 @@ class GeometryTest(unittest.TestCase):
         self.assertEqual(len(joined[0]), 3)
 
     def test_production_grid(self):
-        self.assertTrue(world.is_production_grid({"radius": 0.5, "cols": 108, "rows": 93}))
-        self.assertFalse(world.is_production_grid({"radius": 0.5, "cols": 3, "rows": 2}))
+        want = HexGrid.covering(world.MAP_WIDTH_KM, world.MAP_HEIGHT_KM, world.HEX_RADIUS_KM)
+        self.assertTrue(world.is_production_grid({"radius": want.radius, "cols": want.cols, "rows": want.rows}))
+        self.assertFalse(world.is_production_grid({"radius": want.radius, "cols": 3, "rows": 2}))
 
 
 class StatesTest(unittest.TestCase):

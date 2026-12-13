@@ -1,7 +1,7 @@
 """The map itself: hex grid, land/water, relief, land cover, districts, rivers and reservoirs.
 
 Hong Kong edition (docs/HK_PLAN.md §2, §5.1). The frame and projection are fixed in core/geo.py (equirectangular
-centred on 114.158°E / 22.35°N; 92 × 69 map km, 0.5 km hexes → ~108 × 93 cells). The territory and the 18
+centred on 114.158°E / 22.35°N; 92 × 69 map km, 0.375 km hexes → ~144 × 124 cells). The territory and the 18
 District Council districts come only from hk_boundaries (Home Affairs Department); neighbouring mainland coasts
 come from Natural Earth (foreign land, fogged). SRTM 30 m gives land elevation, ETOPO1 the sea depth, MODIS
 MCD12Q1 (via NASA GIBS) the land cover, and hk_osm (OpenStreetMap) the rivers, reservoirs and park boundaries.
@@ -29,7 +29,7 @@ REQUIRES = ["hk_boundaries", "natural_earth", "srtm", "etopo", "hk_landcover", "
 PRODUCES = ["_world", "world.json"]
 
 VERSION = 1
-HEX_RADIUS_KM = 0.5
+HEX_RADIUS_KM = 0.375  # 0.5 km, cut a further 25%: ~144 × 124 cells over the 92 × 69 km frame
 
 # Cell owner codes (besides district index >= 0)
 WATER, FOREIGN = -1, -2
@@ -283,9 +283,9 @@ def _mean_std(st):
 
 
 # The network layer (roads / rail polylines) classifies its vertices' land / water verdicts on its own grid,
-# 25% finer than the terrain grid: at 0.5 km a hex centre near a shore smooths the coastline enough to put
+# 25% finer than the terrain grid: at terrain scale a hex centre near a shore smooths the coastline enough to put
 # bridge abutments and harbour-edge vertices on the wrong side; 0.375 km keeps them honest. The terrain map
-# itself stays on the 0.5 km grid.
+# itself stays on the terrain grid.
 NETWORK_HEX_RADIUS_KM = HEX_RADIUS_KM * 0.75
 
 
