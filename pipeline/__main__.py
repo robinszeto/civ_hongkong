@@ -159,8 +159,19 @@ def cmd_list():
         print(f"  {name:20} needs {', '.join(mod.REQUIRES) or '-'}")
 
 
+class _NoCacheHandler(http.server.SimpleHTTPRequestHandler):
+    """Dev server: tell the browser never to heuristically cache these responses. hkciv and chinaciv
+    both default to port 8765; a reload against the other project's server would otherwise mix the
+    previous project's cached modules/data with the current project's index (a China map inside the
+    HK shell, or vice versa). no-store makes every reload refetch."""
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+
 def cmd_serve(port=8765):
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(WEB))
+    handler = functools.partial(_NoCacheHandler, directory=str(WEB))
     with http.server.ThreadingHTTPServer(("127.0.0.1", port), handler) as srv:
         print(f"serving web/ at http://127.0.0.1:{port}")
         srv.serve_forever()
