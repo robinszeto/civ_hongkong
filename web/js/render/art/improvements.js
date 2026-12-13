@@ -331,7 +331,31 @@ function strokeTiles(ctx, tiles) {
   for (const t of tiles) for (const key in t.paths) ctx.stroke(t.paths[key]);
 }
 
-/** Station dots: a pale disc with a dark rim, from the region view in; hover names them (layers.js). */
+export const STATION_LABEL_MIN_RPX = 8; // name labels join the dots at the home view in
+
+/** The Chinese part of a "中文 English" station name, else the English name. */
+function stationLabel(p) {
+  const m = /^([㐀-鿿]+)/.exec(p.name || "");
+  return m ? m[1] : (p.name_en || p.name || "");
+}
+
+/** Interchange stations (dots clustered within ~0.55 km) first, so decluttered labels name the hubs. */
+function stationOrder(st) {
+  if (st._order) return st._order;
+  const n = st.length;
+  const deg = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    const dx = st[i].x - st[j].x, dy = st[i].y - st[j].y;
+    if (dx * dx + dy * dy < 0.3025) { deg[i]++; deg[j]++; }
+  }
+  st._order = st.map((p, i) => [deg[i], p]).sort((a, b) => b[0] - a[0] || (a[1].tier ?? 9) - (b[1].tier ?? 9))
+    .map((e) => e[1]);
+  return st._order;
+}
+
+/** Station dots: a pale disc with a dark rim, from the region view in; name labels (Chinese, else English)
+ *  join from STATION_LABEL_MIN_RPX, decluttered — right / left / below / above the dot, interchange
+ *  stations keep their names first. Hover shows name and line (layers.js). */
 function drawStations(ctx, net, vp, o) {
   const st = net.stations;
   if (!st?.length || o.Rpx < 8) return;
@@ -346,6 +370,38 @@ function drawStations(ctx, net, vp, o) {
     ctx.strokeStyle = "#241d15";
     ctx.stroke();
   }
+  if (o.Rpx < STATION_LABEL_MIN_RPX) return;
+  const W = (vp.x1 - vp.x0) * s, H = (vp.y1 - vp.y0) * s;
+  o.screen();
+  const fs = clamp(o.Rpx * 0.75, 8.5, 12);
+  const rpx = clamp(o.Rpx * 0.05, 1.4, 3.0);
+  ctx.font = `600 ${fs.toFixed(1)}px -apple-system, system-ui, "Segoe UI", sans-serif`;
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+  const placed = [];
+  const overlaps = (b) => placed.some((q) => b[0] < q[2] && q[0] < b[2] && b[1] < q[3] && q[1] < b[3]);
+  for (const p of stationOrder(st)) {
+    const text = stationLabel(p);
+    if (!text) continue;
+    const sx = (p.x - vp.x0) * s, sy = (p.y - vp.y0) * s;
+    const wtxt = ctx.measureText(text).width;
+    for (const [ox, oy, align] of [[rpx + 3, -1, "left"], [-(rpx + 3), -1, "right"], [0, rpx + fs, "center"], [0, -(rpx + 4), "center"]]) {
+      ctx.textAlign = align;
+      const x = sx + ox, y = sy + oy;
+      const box = align === "left" ? [x - 1, y - fs * 0.62, x + wtxt + 2, y + fs * 0.62]
+        : align === "right" ? [x - wtxt - 2, y - fs * 0.62, x + 1, y + fs * 0.62]
+          : [x - wtxt / 2 - 2, y - fs * 0.62, x + wtxt / 2 + 2, y + fs * 0.62];
+      if (box[0] < -40 || box[2] > W + 40 || box[1] < -20 || box[3] > H + 20 || overlaps(box)) continue;
+      placed.push(box);
+      ctx.strokeStyle = "rgba(16,12,6,.85)";
+      ctx.lineWidth = Math.max(2, fs * 0.28);
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = "#f6e7bf";
+      ctx.fillText(text, x, y);
+      break;
+    }
+  }
+  o.world();
 }
 
 /**
