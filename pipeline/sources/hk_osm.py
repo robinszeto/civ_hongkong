@@ -8,6 +8,7 @@ tiling:
 
   1. ways:    railway=rail|light_rail|tram, highway=motorway|trunk|primary|secondary,
               waterway=river, natural=water, aeroway=runway, landuse=port
+     nodes:   railway=station|halt — the MTR / light-rail station dots drawn on the lines
   2. relations: boundary=national_park — the country parks, special areas, marine parks, the UNESCO Global
               Geopark and the restricted areas, all tagged with AFCD/Country and Marine Parks Authority
               operator metadata and Wikidata ids in OSM.
@@ -15,10 +16,11 @@ tiling:
               reservoirs and container terminals are mapped as multipolygon relations, which the
               quadrant way queries miss.
 
-Mirrors are tried in order (maps.mail.ru, overpass.private.coffee, overpass.kumi.systems); overpass-api.de
-bans this network. Note: maps.mail.ru uses a HARICA TLS root that some Python CA bundles lack (macOS); if
-fetch reports CERTIFICATE_VERIFY_FAILED, point SSL_CERT_FILE at a bundle with the system roots, e.g.
-`security find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain > roots.pem`.
+Mirrors are tried in order (maps.mail.ru, overpass.osm.ch, overpass.private.coffee, overpass.kumi.systems);
+overpass-api.de bans this network. Note: maps.mail.ru uses a HARICA TLS root that some Python CA bundles
+lack (macOS); if fetch reports CERTIFICATE_VERIFY_FAILED, point SSL_CERT_FILE at a bundle with the system
+roots, e.g. `security find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain >
+roots.pem`. Node queries (the stations chunk) are heavy: mail.ru 504s them, overpass.osm.ch answers.
 
 Process
   * The Home Affairs Department district-boundary file (downloaded into this source's own raw folder, so the
@@ -69,6 +71,7 @@ HAD_URL = "https://www.had.gov.hk/psi/hong-kong-administrative-boundaries/hksar_
 HAD_FILE = "had/hksar_18_district_boundary.json"
 MIRRORS = [
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://overpass.osm.ch/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
 ]
@@ -114,8 +117,13 @@ def overpass_query(bbox: tuple[float, float, float, float], kind: str) -> str:
                 f"out geom;")
     # convert property names containing ":" (e.g. name:en) must be quoted, or Overpass answers 400.
     conv = ",".join(f'"{k}"=t["{k}"]' for k in TAGS)
+    if kind == "stations":
+        return f"[out:json][timeout:240];({body});convert W ::id=id(),{conv};out;"
     if kind == "rail":
         body = f'way["railway"~"^(rail|light_rail|tram)$"]{b};'
+    elif kind == "stations":
+        # nodes carry no geometry: plain `out` with the converted tags (the map draws station dots on the lines)
+        body = f'node["railway"~"^(station|halt)$"]{b};'
     elif kind == "roads":
         body = f'way["highway"~"^(motorway|trunk|primary|secondary)$"]{b};'
     else:  # rest: rivers, water, runways, ports
@@ -140,6 +148,9 @@ def chunks() -> list[tuple[str, tuple, str]]:
             out.append((f"overpass/{kind}_q{i}.json", bb, kind))
         out.append((f"overpass/parks_q{i}.json", bb, "parks"))
     out.append(("overpass/rels.json", BBOX, "rels"))
+    # one whole-frame chunk of station / halt nodes (a few hundred): fetched last and optional, so a flaky
+    # mirror can never take the rail lines down with it
+    out.append(("overpass/stations.json", BBOX, "stations"))
     return out
 
 
@@ -324,7 +335,8 @@ class HkOsm(Source):
 
     # --- fetch ---------------------------------------------------------------------------------
 
-    def _query(self, rel: str, bbox: tuple, kind: str, force: bool) -> None:
+    def _query(self, rel: str, bbox: tuple, kind: str, force: bool, rounds: int | None = None) -> None:
+        rounds = ROUNDS if rounds is None else rounds
         path = self.raw_dir / rel
         if path.exists() and not force:
             try:
@@ -334,10 +346,10 @@ class HkOsm(Source):
                 self.discard(rel)
         q = overpass_query(bbox, kind)
         last = None
-        for rnd in range(ROUNDS):
+        for rnd in range(rounds):
             if rnd:
                 wait = SLEEPS[min(rnd - 1, len(SLEEPS) - 1)]
-                print(f"      all mirrors failed; waiting {wait}s (round {rnd + 1}/{ROUNDS})")
+                print(f"      all mirrors failed; waiting {wait}s (round {rnd + 1}/{rounds})")
                 time.sleep(wait)
             for mirror in MIRRORS:
                 # POST first (some instances reject long GET query strings with 400), then GET.
@@ -358,12 +370,18 @@ class HkOsm(Source):
                         last = exc
                         continue
                     try:
-                        self._read(path)
-                        return
+                        d = self._read(path)
                     except (ValueError, OSError, EOFError) as exc:
                         self.discard(rel)
                         last = exc
                         break  # runtime error inside Overpass: try the next mirror from scratch
+                    else:
+                        # a valid answer with zero elements means the query or the mirror lied: retry
+                        if kind != "parks" and not d.get("elements"):
+                            self.discard(rel)
+                            last = ValueError(f"empty result for {rel}")
+                            break
+                        return
         raise RuntimeError(f"hk_osm: could not fetch {rel}: {last}")
 
     @staticmethod
@@ -380,6 +398,14 @@ class HkOsm(Source):
     def fetch(self, force: bool = False) -> None:
         self.download(HAD_URL, HAD_FILE, force=force)
         for rel, bb, kind in chunks():
+            if kind == "stations":
+                # optional: a few hundred nodes; if every mirror is down the map loses its station dots,
+                # not its rail lines — so a failure here warns and moves on
+                try:
+                    self._query(rel, bb, kind, force, rounds=3)
+                except RuntimeError as exc:
+                    print(f"    ! stations chunk skipped (Overpass mirrors unavailable): {exc}")
+                continue
             self._query(rel, bb, kind, force)
 
     # --- process ---------------------------------------------------------------------------------
@@ -442,6 +468,26 @@ class HkOsm(Source):
         rail: dict[int, list] = defaultdict(list)
         roads: dict[str, list] = defaultdict(list)
         rivers, lakes, runways, ports = [], [], [], []
+        # station / halt nodes come from their own optional chunk: a missing file means no dots, not no lines
+        stations: list[dict] = []
+        seen_stations: set[tuple] = set()
+        stations_file = self.raw_dir / "overpass" / "stations.json"
+        if stations_file.exists():
+            try:
+                for e in self._read(stations_file).get("elements") or []:
+                    t = e.get("tags") or {}
+                    name, name_en = t.get("name"), t.get("name:en")
+                    lon, lat = e.get("lon"), e.get("lat")
+                    if lon is None or lat is None or not (name or name_en):
+                        continue
+                    key = ((name or name_en).strip(), round(float(lon), 5), round(float(lat), 5))
+                    if key in seen_stations or not inside(key[1], key[2]):
+                        continue
+                    seen_stations.add(key)
+                    stations.append({"name": name, "name_en": name_en,
+                                     "lon": round(float(lon), 5), "lat": round(float(lat), 5)})
+            except (ValueError, OSError, EOFError) as exc:
+                print(f"    ! stations chunk unreadable, no station dots: {exc}")
         n_ways = 0
         for e in ways_d.get("elements", []):
             t = e.get("tags") or {}
@@ -604,12 +650,13 @@ class HkOsm(Source):
                                         for t in sorted(rail_out)))
         print("    roads: " + ", ".join(f"{hw} {stats.get(hw, {}).get('lines', 0)}" for hw in sorted(roads_out)))
         print(f"    rivers {len(rivers)}, lakes {len(lakes)}, runways {len(runways)}, "
-              f"ports {len(ports)}, parks {len(parks)}")
+              f"ports {len(ports)}, parks {len(parks)}, stations {len(stations)}")
         return {
             "vintage": f"OpenStreetMap contributors, Overpass extract {(osm_base or '?')[:7]}",
             "_files": [HAD_FILE] + [f"overpass/{p.name}" for p in sorted((self.raw_dir / "overpass").glob("*.json"))],
             "osm_base": osm_base,
             "tolerance_km": TOLERANCE_KM,
+            "stations": stations,
             "rail": [{"tier": t, "name": it["name"], "name_en": it.get("name_en"), "line": it["line"]}
                      for t in sorted(rail_out) for it in rail_out[t]],
             "roads": [{"class": hw, "ref": it.get("ref"), "name": it.get("name"), "line": it["line"]}

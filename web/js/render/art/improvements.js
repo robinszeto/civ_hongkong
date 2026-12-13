@@ -21,6 +21,29 @@ import { bucketPx, deviceScale, getSprite, drawSprite } from "./sprites.js";
 
 const H = Math.sqrt(3) / 2; // edge-midpoint distance in hex radii
 const TILE_KM = 300;
+
+// MTR / light-rail line colours (editorial approximations of the operators' branding, matched against the
+// rail line names in infrastructure.json): the core of a named line is drawn in its colour over the ballast
+// bed, so the network reads as a transit map at a glance. Unknown lines keep the steel colour.
+export const LINE_COLORS = [
+  [/island line/i, "#58b95c"],
+  [/kwun tong/i, "#0083c9"],
+  [/tsuen wan/i, "#e2231a"],
+  [/tung chung|airport/i, "#f58220"],
+  [/east rail/i, "#8f4f9e"],
+  [/west rail/i, "#7c4798"],
+  [/tuen ma/i, "#a266aa"],
+  [/tseung kwan o/i, "#7dc242"],
+  [/south island/i, "#9a6a9a"],
+  [/disney/i, "#e49eca"],
+  [/light rail/i, "#3aa655"],
+];
+/** Line colour for a rail name, or null for unknown / unnamed lines. */
+export function lineColor(name) {
+  if (!name) return null;
+  for (const [re, color] of LINE_COLORS) if (re.test(name)) return color;
+  return null;
+}
 const DIR_COS = [0, 1, 2, 3, 4, 5].map((d) => Math.cos((d * Math.PI) / 3));
 const DIR_SIN = [0, 1, 2, 3, 4, 5].map((d) => Math.sin((d * Math.PI) / 3));
 
@@ -144,10 +167,23 @@ export function prepareNetwork(w, infra) {
     const scale = Number.isFinite(infra?.coord_scale) && infra.coord_scale > 0 ? infra.coord_scale : 1;
     const roads = roads0.map(([c, name, line]) => [crossRoad >= 0 && c === crossRoad ? 2 : c <= 1 ? 0 : 1, name, line]);
     const rail = rail0.map(([t, name, line]) => [crossTier >= 0 && t === crossTier ? 2 : t <= 1 ? 0 : 1, name, line]);
+    // named main-line (heavy + light) rail gets a coloured core per line colour, over the ballast bed
+    const railColors = [];
+    const groups = new Map();
+    for (const [t, name, line] of rail) {
+      if (t !== 0) continue;
+      const color = lineColor(name);
+      if (!color) continue;
+      if (!groups.has(color)) groups.set(color, []);
+      groups.get(color).push([0, name, line]);
+    }
+    for (const [color, lines] of groups) railColors.push({ color, tiles: piecesFromPolylines(w, lines, scale) });
     return {
       roads: piecesFromPolylines(w, roads, scale),
       rail: piecesFromPolylines(w, rail, scale),
+      railColors,
       hsr: null,
+      stations: Array.isArray(infra?.stations) ? infra.stations : null,
       counts: { roads: roads.length, rail: rail.length, hsr: 0 },
     };
   }
@@ -266,12 +302,35 @@ export function drawRoads(ctx, net, vp, o) {
   ctx.globalAlpha = a0;
 }
 
-/** Railroads: a ballast bed, sleepers (near), a steel line with a bright edge. Secondary lines thinner, nearer.
- *  High-speed rail (net.hsr) goes on top in its own style: see drawHsr. */
+/** Railroads: a ballast bed, sleepers (near), a steel line with a bright edge; named MTR / light-rail lines
+ *  carry their line colour as the core. Secondary lines thinner, nearer. High-speed rail (net.hsr) goes on
+ *  top in its own style: see drawHsr. Station dots (net.stations) ride on top of everything. */
 export function drawRail(ctx, net, vp, o) {
   if (!net) return;
   if (o.Rpx >= ROAD_MIN_RPX) drawConventionalRail(ctx, net, vp, o);
   if (net.hsr) drawHsr(ctx, net, vp, o);
+  drawStations(ctx, net, vp, o);
+}
+
+function strokeTiles(ctx, tiles) {
+  for (const t of tiles) for (const key in t.paths) ctx.stroke(t.paths[key]);
+}
+
+/** Station dots: a pale disc with a dark rim, from the region view in; hover names them (layers.js). */
+function drawStations(ctx, net, vp, o) {
+  const st = net.stations;
+  if (!st?.length || o.Rpx < 8) return;
+  const s = vp.s;
+  const r = clamp(o.Rpx * 0.05, 1.4, 3.0) / s;
+  for (const p of st) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = "#f7f0dd";
+    ctx.fill();
+    ctx.lineWidth = Math.max(0.8 / s, r * 0.45);
+    ctx.strokeStyle = "#241d15";
+    ctx.stroke();
+  }
 }
 
 /**
@@ -362,6 +421,18 @@ function drawConventionalRail(ctx, net, vp, o) {
       ctx.strokeStyle = "rgba(210,214,222,.7)";
       ctx.lineWidth = Math.max(0.5, steel * 0.35) / s;
       strokeAll(ctx, tiles, tier);
+    }
+  }
+  // named lines: the line colour as the core, over the ballast bed and sleepers
+  if (net.railColors?.length) {
+    const core = clamp(Rpx * 0.022, 0.9, 2.4);
+    ctx.lineCap = "round";
+    ctx.lineWidth = core / s;
+    for (const g of net.railColors) {
+      const gt = visibleTiles(g.tiles, vp, 2 * (Rpx / s));
+      if (!gt.length) continue;
+      ctx.strokeStyle = g.color;
+      strokeTiles(ctx, gt);
     }
   }
   ctx.globalAlpha = a0;

@@ -228,6 +228,8 @@
   "coord_scale": 0.05,                        // v2：折線座標為整數，單位＝coord_scale 公里（50 米網格）
   "roads": [[0, "青沙公路", [823, 704, 826, 710, …]]],  // v2：[級索引, 路線名或 null, 折線座標（整數）]
   "rail":  [[0, "港鐵屯馬綫", [920, 761, 923, 766, …]]], // v2：[tier, 線名或 null, 折線座標（整數）]；
+  "stations": [{"name": "金鐘", "name_en": "Admiralty", "x": 46.3, "y": 42.8,   // 地圖 km；
+                "line": "港鐵島綫 Island Line", "tier": 0}],                      // 所屬線與 tier（重型 0／輕鐵 1）
   // v1（舊檔）為六角連線 [格a, 格b, 級索引, 名]，前端仍相容；v2 把 OSM 線形以 0.2 km 簡化後串成連續折線，
   // 不再柵格化到六角，地圖按級別粗細與虛線（crossing）繪製。
   "ports": [{"id": "port-1", "name": "葵青貨櫃碼頭", "label": "…", "type": "coastal", "rank": 1,
@@ -242,7 +244,11 @@
 * **連線**相鄰格，至少一端為本港陸地（`owner >= 0`），兩端都非境外（`owner != -2`）。線每 0.25 公里採樣，
   缺口以六邊形線走補，只擦角的格丢弃。同一對只出現一次，取最高級／級。
 * **crossing 級**：橫跨水面聯絡兩陸的線（港口隧道、橋樑，如屯門－赤鱲角隧道、港珠澳大橋連接路、海底鐵路隧道）
-  以 `crossing` 級／tier 輸出，兩端皆水的連線保留，地圖以虛線示意；僅擦過海岸六角 centre 的道路仍為路面級。
+  以 `crossing` 級／tier 輸出，地圖以虛線示意；識別依據為運輸處道路網（第二代）中線之 ELEVATION（負＝地下，
+  按街名／頂點邻近對應）或連續五個頂點落於開闊水域（水六邊形的陸地相鄰中位數 ≤ 1.5）。僅擦過海岸六角
+  centre 的道路仍為路面級；陸地上的高架橋亦不虛線化。
+* **stations**：OSM railway=station／halt 節點（獨立可選的 Overpass chunk，鏡像故障時缺漏不影響線形），
+  投影到地圖 km 並吸附到最近的重型／輕鐵線形（0.45 km 內）；地圖以圓點繪製、懸停顯示站名與所屬線。
 * **铁路級**：見 `rail_tiers`（OSM railway=rail / light_rail / tram；排除 service/disused）。
   **道路級**：見 `road_classes`（OSM highway=motorway/trunk/primary/secondary）。
 * **機場**：HKIA 一座；旅客吞吐量 null（AAHK 無開放檔案，notes 說明）；`hub: "L"` 為編輯判断（公開事实）。

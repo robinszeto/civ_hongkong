@@ -3,20 +3,16 @@
 Roads and rail are emitted as true polylines (v2): the source lines from hk_osm (OpenStreetMap via Overpass,
 clipped to the 18 districts, Douglas–Peucker at 0.2 km) are projected to map km and stored whole —
 [cls/tier, name, [x0, y0, x1, y1, …]] — so the map draws them at source fidelity instead of quantising every
-line onto the 0.5 km hex grid (interchanges, dual carriageways and curving harbour crossings survive). A line
-is emitted as the extra "crossing" class/tier when it is a tunnel / bridge / causeway: the Transport
-Department's ELEVATION tag says so (road_crossing_fn), or at least 40% of its vertices fall on water hexes
+line onto the 0.5 km hex grid (interchanges, dual carriageways and curving harbour crossings survive). A
+stretch is emitted as the extra "crossing" class/tier — drawn dashed — when it is a tunnel or a water span:
+the Transport Department's underground centreline (ELEVATION < 0, joined per segment by proximity, or by
+street name when the geometry does not match) says so, or ≥40% of the stretch's vertices fall on water hexes
 (the Tuen Mun – Chek Lap Kok Tunnel, the HK–Zhuhai–Macao Bridge link road, the harbour rail tunnels).
+Flyovers over land stay solid roads; a coastal road that only grazes a seaward hex centre stays solid.
 
 Road classes (index order = priority on a shared link pair): motorway, trunk, primary, secondary.
 Rail tiers: 0 heavy rail (MTR heavy rail, East Rail, West Rail), 1 light rail (incl. the airport APM),
 2 tram (Hong Kong Tramways).
-
-A line that runs over the water between land (harbour tunnels and bridges — the Tuen Mun – Chek Lap Kok
-Tunnel, the Hong Kong–Zhuhai–Macao Bridge link road, the harbour-crossing rail tunnels: hexes whose two
-ends are both water) is emitted as the extra "crossing" class/tier, water-water links included, so the line
-spans the water: the map draws those links dashed, as crossings, rather than as paved surface road. A
-coastal road that only grazes a seaward hex centre at its end stays a surface road.
 
 Sites: one airport — Hong Kong International Airport (runway geometry from hk_osm; the Airport Authority's
 official traffic statistics are not available as an open file, so passenger figures are null with a note,
@@ -26,7 +22,9 @@ cargo working areas); throughput figures are null with a note (no open official 
 
 from __future__ import annotations
 
+import math
 import re
+from collections import defaultdict
 from pathlib import Path
 
 from ..core.geo import MapProjection
@@ -86,7 +84,12 @@ NOTES = {
 
 
 FOREIGN = -2
-WATER_FRAC_CROSSING = 0.4  # a line with at least this share of vertices on water is a crossing (tunnel / bridge)
+# A stretch is a crossing (tunnel / bridge) when it runs over the water between land: five consecutive
+# vertices on water hexes (≈1 km of continuous water), or — for a long open-water span — 60% of its
+# vertices on water. A coastal road whose hex centres merely graze the seaward side keeps solid runs.
+WATER_RUN_CROSSING = 3
+WATER_FRAC_CROSSING = 0.6
+WATER_MEDIAN_LANDNB = 1.5  # water hexes with at most ~1 land neighbour on average = open water, not a coast
 JOIN_TOL_KM = 0.03  # ways whose endpoints sit within this distance join into one polyline
 # v2 polyline coordinates are integers in units of COORD_SCALE_KM (50 m): the same precision as 2-decimal km
 # but shorter tokens, which is what keeps the whole network inside the ~300 kB load budget. The frontend
@@ -157,13 +160,55 @@ def _merge_chains(items: list[tuple[list, str]], tol: float = JOIN_TOL_KM) -> li
     return out
 
 
+TD_JOIN_KM = 0.06  # an OSM vertex this close to a TD underground centreline is on that tunnel (a parallel
+                   # street a block away stays solid)
+
+
+def _near_elev(bucket: dict, x: float, y: float, tol: float, en: str, zh: str) -> bool:
+    """True when a TD underground centreline vertex sits within `tol` of (x, y) AND belongs to the same
+    street (English or Chinese key): the join must not dash a surface street that merely runs past a
+    tunnel portal a block away."""
+    gx, gy = int(x // 0.25), int(y // 0.25)
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for vx, vy, vk_e, vk_z in bucket.get((gx + dx, gy + dy), ()):
+                if abs(vx - x) <= tol and abs(vy - y) <= tol and ((en and vk_e == en) or (zh and vk_z == zh)):
+                    return True
+    return False
+
+
 def polylines(grid: HexGrid, proj, owner: list[int], features, cls_of_feature, label_of_feature,
-              crossing_cls: int | None = None, cross_of_feature=None) -> list[list]:
-    """Entries [cls/tier, name, [x0, y0, x1, y1, …]] in map km, rounded to 10 m: the source lines projected,
-    joined into continuous chains per class, so the map draws roads and rail at source fidelity.
-    `cross_of_feature` (the Transport Department's ELEVATION tag) or a water-heavy vertex share turns a line
-    into the `crossing_cls` class/tier — tunnels, bridges and causeways the map draws dashed."""
+              crossing_cls: int | None = None, cross_of_feature=None, keep_names: bool = False,
+              elev_bucket: dict | None = None) -> list[list]:
+    """Entries [cls/tier, name, [x0, y0, x1, y1, …]] in map km on the COORD_SCALE_KM grid: the source lines
+    projected and joined into continuous chains per class, so the map draws roads and rail at source
+    fidelity. A stretch is a `crossing_cls` crossing (drawn dashed) when it runs over water (a continuous
+    water run of WATER_RUN_CROSSING vertices, or WATER_FRAC_CROSSING of its vertices on water hexes), or
+    when the Transport Department says so: `cross_of_feature` (the street's centreline is mostly
+    underground) or `elev_bucket` (vertices sitting on an underground TD centreline) — so a way that mixes
+    tunnel, bridge and surface runs splits into the right pieces. Surface roads carry no name (nothing
+    reads it); crossings always do, and `keep_names` (rail) keeps every line's name — the MTR line colours
+    and station tooltips need it."""
     by_class: dict[int, list[tuple[list, str]]] = {}
+
+    def water_span(pts):
+        """(longest run of consecutive water vertices, share of water vertices, median land-neighbour count
+        of the water hexes). A coastal road hugs the shore: its seaward hexes still touch land inland (2-4
+        land neighbours). A bridge or tunnel over the harbour runs over open water: its hexes touch little
+        or no land (0-1). The median separates the two where a share or a run alone cannot."""
+        best = cur = wet = 0
+        land_nbs = []
+        for x, y in pts:
+            c = grid.cell_at(x, y)
+            is_wet = c >= 0 and owner[c] < 0
+            wet += is_wet
+            cur = cur + 1 if is_wet else 0
+            best = max(best, cur)
+            if is_wet:
+                land_nbs.append(sum(1 for j in grid.neighbours(c) if j >= 0 and owner[j] >= 0))
+        median = sorted(land_nbs)[len(land_nbs) // 2] if land_nbs else 99
+        return best, (wet * 1.0 / len(pts) if pts else 0.0), median
+
     for f in features:
         cls = cls_of_feature(f)
         if cls is None:
@@ -171,20 +216,33 @@ def polylines(grid: HexGrid, proj, owner: list[int], features, cls_of_feature, l
         pts = [proj(lon, lat) for lon, lat in f["line"]]
         if len(pts) < 2:
             continue
-        is_cross = False
+        flags = None
         if crossing_cls is not None:
-            is_cross = bool(cross_of_feature(f)) if cross_of_feature else False
-            if not is_cross:
-                wet = 0
-                for x, y in pts:
-                    c = grid.cell_at(x, y)
-                    if c >= 0 and owner[c] < 0:
-                        wet += 1
-                is_cross = wet * 1.0 / len(pts) >= WATER_FRAC_CROSSING
-        # surface roads carry no name (nothing reads it yet); crossings and rail keep theirs (tooltips,
-        # MTR line colours) — the name strings are a sizeable share of the load budget
-        by_class.setdefault(crossing_cls if is_cross else cls, []).append(
-            (pts, (label_of_feature(f) or "") if crossing_cls is not None and is_cross else ""))
+            if cross_of_feature and cross_of_feature(f):
+                flags = [True] * len(pts)
+            if elev_bucket:
+                en, zh = _name_keys(f)
+                if flags is None:
+                    flags = [False] * len(pts)
+                for i, (x, y) in enumerate(pts):
+                    if _near_elev(elev_bucket, x, y, TD_JOIN_KM, en, zh):
+                        flags[i] = True
+        # split into runs of one crossing flag; each run crosses on its own flag or water share
+        runs: list[tuple[list, bool]] = []
+        for p, fl in zip(pts, flags or [False] * len(pts)):
+            if runs and runs[-1][1] == fl:
+                runs[-1][0].append(p)
+            else:
+                runs.append(([p], fl))
+        for run, fl in runs:
+            if len(run) < 2:
+                continue
+            span, frac, median = water_span(run)
+            open_water = median <= WATER_MEDIAN_LANDNB  # water hexes away from any shore: a span, not a coast
+            is_cross = fl or (open_water and (span >= WATER_RUN_CROSSING or frac >= WATER_FRAC_CROSSING))
+            named = keep_names or is_cross
+            by_class.setdefault(crossing_cls if is_cross else cls, []).append(
+                (run, (label_of_feature(f) or "") if named else ""))
     out = []
     for cls in sorted(by_class):
         for pts, name in _merge_chains(by_class[cls]):
@@ -218,9 +276,10 @@ def _name_keys(f):
 
 def road_crossing_fn(td):
     """hk_td_roads names → predicate on an OSM road feature: True when most of the Transport Department's
-    centreline segments for that street are underground (tunnel) or on a flyover/bridge (ELEVATION != 0), so
-    the OSM way sharing the name is that tunnel / bridge and not a surface street with one raised section.
-    Joined on the English name first, the Chinese name as fallback."""
+    centreline segments for that street are underground (ELEVATION < 0), so the OSM way sharing the name is
+    a tunnel and not a surface street with one raised section (the per-segment join in polylines() then
+    only dashes the tunnel stretches; a name-majority flyover alone does not qualify). Joined on the
+    English name first, the Chinese name as fallback."""
     by_en: dict[str, dict] = {}
     by_zh: dict[str, dict] = {}
     for rec in (td or {}).get("names") or []:
@@ -233,9 +292,9 @@ def road_crossing_fn(td):
     def fn(f):
         zh, en = _name_keys(f)
         rec = (by_en.get(en) if en else None) or (by_zh.get(zh) if zh else None)
-        if not rec or not rec.get("n"):
+        if not rec or not rec.get("n") or rec.get("lo", 0) >= 0:
             return False
-        return (rec.get("nneg", 0) + rec.get("npos", 0)) * 2 >= rec["n"]
+        return rec.get("nneg", 0) * 2 >= rec["n"]
 
     return fn
 
@@ -253,14 +312,71 @@ def build() -> None:
     owner = world["owner"]
     loc = Locator(world)
 
+    # TD underground centreline vertices (tunnels), bucketed for the per-segment join. Flyovers over land
+    # stay solid roads: the dashed crossing class is for tunnels and water spans, not for every viaduct.
+    elev_bucket: dict[tuple[int, int], list] = defaultdict(list)
+    for seg in td.get("elevated") or []:
+        if (seg.get("elev") or 0) >= 0:
+            continue
+        ek, zk = _norm_en(seg.get("ename")), _norm_zh(seg.get("cname"))
+        for lon, lat in seg.get("line") or []:
+            x, y = proj(lon, lat)
+            elev_bucket[(int(x // 0.25), int(y // 0.25))].append((x, y, ek, zk))
+
     class_idx = {c["id"]: i for i, c in enumerate(ROAD_CLASSES)}
     roads = polylines(grid, proj, owner, osm.get("roads") or [],
                       lambda f: class_idx.get(f.get("class")), road_label,
-                      crossing_cls=ROAD_CROSSING, cross_of_feature=road_crossing_fn(td))
+                      crossing_cls=ROAD_CROSSING, cross_of_feature=road_crossing_fn(td),
+                      elev_bucket=elev_bucket)
     rail_feats = [dict(f, _tier=f.get("tier", 0)) for f in osm.get("rail") or []]
     rail = polylines(grid, proj, owner, rail_feats,
                      lambda f: f.get("_tier", 0), lambda f: _clean(f.get("name")),
-                     crossing_cls=RAIL_CROSSING)
+                     crossing_cls=RAIL_CROSSING, keep_names=True)
+
+    # quality guard: the emitted network must cover roughly the source kilometres (a dropped or doubled
+    # family of lines shows up here; the connectivity guard lives in pipeline/check.py)
+    def km_of(entries):
+        tot = 0.0
+        for e in entries:
+            line = e[2]
+            for i in range(0, len(line) - 2, 2):
+                tot += math.hypot((line[i + 2] - line[i]) * COORD_SCALE_KM, (line[i + 3] - line[i + 1]) * COORD_SCALE_KM)
+        return tot
+
+    stats = osm.get("stats") or {}
+    src = {"roads": sum(v.get("km", 0) for k, v in stats.items() if k in ("motorway", "trunk", "primary", "secondary")),
+           "rail": sum(v.get("km", 0) for k, v in stats.items() if k in ("heavy_rail", "light_rail", "tram"))}
+    got = {"roads": km_of(roads), "rail": km_of(rail)}
+    print(f"    network {got['roads']:.0f} km road / {got['rail']:.0f} km rail (source {src['roads']:.0f} / {src['rail']:.0f})")
+    for tag in ("roads", "rail"):
+        if src[tag] > 0 and abs(got[tag] - src[tag]) / src[tag] > 0.15:
+            print(f"    WARN: {tag} polyline km {got[tag]:.0f} vs source {src[tag]:.0f} (>15% apart)")
+
+    # --- rail stations: OSM railway=station|halt dots, placed on the nearest heavy / light rail line -------
+    stations = []
+    k = COORD_SCALE_KM
+    buckets: dict[tuple[int, int], list] = defaultdict(list)
+    for cls, name, line in rail:
+        if cls not in (0, 1):  # heavy rail and light rail; trams have no station dots
+            continue
+        for i in range(0, len(line), 2):
+            x, y = line[i] * k, line[i + 1] * k
+            buckets[(int(x // 0.5), int(y // 0.5))].append((x, y, cls, name))
+    for s in osm.get("stations") or []:
+        x, y = proj(s["lon"], s["lat"])
+        best, bd = None, 0.45
+        for gx in (-1, 0, 1):
+            for gy in (-1, 0, 1):
+                for vx, vy, cls, name in buckets.get((int(x // 0.5) + gx, int(y // 0.5) + gy), ()):
+                    d = math.hypot(vx - x, vy - y)
+                    if d <= bd:
+                        best, bd = (cls, name), d
+        if best is None:
+            continue
+        stations.append({"name": s.get("name"), "name_en": s.get("name_en"),
+                         "x": round(x, 2), "y": round(y, 2), "line": best[1], "tier": best[0]})
+    stations.sort(key=lambda s: (s["tier"], str(s.get("name_en") or s.get("name") or "")))
+    print(f"    {len(stations)} rail stations placed on the lines")
 
     # --- airport: HKIA, position from the OSM runway geometry ------------------------------------------
     runway_pts = [p for rw in osm.get("runways") or [] for p in rw["line"]]
@@ -321,6 +437,7 @@ def build() -> None:
         "port_types": {"coastal": "海岸港口／貨櫃碼頭"},
         "roads": roads,
         "rail": rail,
+        "stations": stations,  # [name, name_en, x, y, line, tier] — map km, on the nearest heavy / light rail line
         "ports": ports,
         "airports": [airport] if airport else [],
     })

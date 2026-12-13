@@ -14,6 +14,19 @@ import { esc } from "../../format.js";
 
 const inVp = (it, vp, padKm) => it.x > vp.x0 - padKm && it.x < vp.x1 + padKm && it.y > vp.y0 - padKm && it.y < vp.y1 + padKm;
 
+/** The station dot under (x, y) km within ~9 css px, or null. */
+function hitStation(stations, x, y, Rpx, grid) {
+  if (!stations?.length) return null;
+  const s = Rpx / grid.R;
+  const r = 9 / s;
+  let best = null, bd = r * r;
+  for (const p of stations) {
+    const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+    if (d <= bd) { bd = d; best = p; }
+  }
+  return best;
+}
+
 /** Draw a list of sites with their painter (world transform, sizes from css px). */
 function drawSites(ctx, vp, o, list, paint) {
   const s = vp.s;
@@ -58,6 +71,10 @@ export function makeLayers(model, on, { tips = {}, app = null } = {}) {
       ctx.globalAlpha = lensAlpha(o);
       drawRail(ctx, m.net, vp, o);
     },
+    hit: (x, y, Rpx) => hitStation(m.net?.stations, x, y, Rpx, m.w.grid),
+    tooltip: (it) => it
+      ? `${esc(it.name_en || it.name || "車站")}${it.line ? `<br><span class="muted">${esc(it.line)}</span>` : ""}`
+      : null,
   };
   const protectedLand = {
     id: "protected", z: 57, minRpx: 3,

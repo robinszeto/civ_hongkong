@@ -281,6 +281,48 @@ def check_nation(nat, year: int) -> None:
 # ---------------------------------------------------------------- infrastructure / resources / wonders
 
 
+def network_components(entries, scale=1.0, tol=0.5):
+    """(component count, largest component's share of entries) for a polyline network: endpoints within
+    `tol` km join (3×3 bucket scan). The tolerance absorbs the short connector roads the extract does not
+    carry (tertiary / service ways), whose absence leaves dangling chain ends at real junctions; a network
+    chopped into fragments (the bug the proximity dedupe caused) shows up here as a small largest share."""
+    n = len(entries)
+    parent = list(range(n))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    buckets: dict = {}
+    ends = []
+    for e in entries:
+        if isinstance(e[2], list):  # v2 polyline
+            line = e[2]
+            ends.append(((line[0] * scale, line[1] * scale), (line[-2] * scale, line[-1] * scale)))
+        else:  # v1 link [a, b, cls, name]
+            ends.append(None)
+    for i, pair in enumerate(ends):
+        if pair is None:
+            continue
+        for pt in pair:
+            gx, gy = int(pt[0] // tol), int(pt[1] // tol)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for j in buckets.get((gx + dx, gy + dy), ()):
+                        for other in ends[j]:
+                            if abs(other[0] - pt[0]) <= tol and abs(other[1] - pt[1]) <= tol:
+                                ri, rj = find(i), find(j)
+                                if ri != rj:
+                                    parent[rj] = ri
+            buckets.setdefault((gx, gy), []).append(i)
+    sizes = Counter(find(i) for i in range(n) if ends[i] is not None)
+    if not sizes:
+        return 0, 0.0
+    return len(sizes), max(sizes.values()) / sum(sizes.values())
+
+
 def check_infrastructure(infra) -> None:
     if infra is None:
         emit("NOTE", "infrastructure.json missing (optional in tests)")
@@ -313,6 +355,15 @@ def check_infrastructure(infra) -> None:
         elif not (is_num(entry[0]) and is_num(entry[1]) and entry[2] < len(tiers)):
             out.append(("FAIL", f"infrastructure.json rail: bad link {entry}"))
             break
+    # connectivity guard (v2 polylines): a road network chopped into fragments is the bug this catches.
+    # Rail gets no component guard: MTR lines cross but do not connect at grade in OSM, so its component
+    # count is the number of lines, not a health signal — the build checks its kilometres against source.
+    scale = infra.get("coord_scale") or 1
+    roads_e = infra.get("roads") or []
+    if roads_e and isinstance(roads_e[0][2], list):
+        comps, share = network_components(roads_e, scale)
+        if share < 0.75:
+            out.append(("WARN", f"road network fragmented: {comps} components, largest only {share:.0%} of polylines"))
     for a in infra.get("airports") or []:
         for k in ("id", "name", "x", "y", "cell"):
             if k not in a:

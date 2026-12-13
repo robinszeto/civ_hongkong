@@ -220,3 +220,31 @@ class ContractTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class NetworkGuardTest(unittest.TestCase):
+    """infrastructure v2 polylines: connectivity and scale guards."""
+
+    def test_components_connected_and_fragmented(self):
+        connected = [[0, "a", [0, 0, 10, 0]], [0, "b", [10, 0, 20, 0]]]
+        self.assertEqual(check.network_components(connected, 1.0), (1, 1.0))
+        fragmented = [[0, "a", [0, 0, 10, 0]], [0, "b", [40, 0, 50, 0]]]
+        self.assertEqual(check.network_components(fragmented, 1.0), (2, 0.5))
+
+    def test_components_honour_coord_scale(self):
+        scaled = [[0, "a", [0, 0, 200, 0]], [0, "b", [200, 0, 400, 0]]]
+        self.assertEqual(check.network_components(scaled, 0.05), (1, 1.0))
+
+    def test_fragmented_roads_warn(self):
+        data = dataset()
+        data["infrastructure"]["coord_scale"] = 0.05
+        data["infrastructure"]["roads"] = [[0, None, [i * 200, 0, i * 200 + 10, 0]] for i in range(8)]
+        results, _ = run_checks(data)
+        self.assertTrue(any(lv == "WARN" and "road network" in m for lv, m in results))
+
+    def test_v2_polylines_pass(self):
+        data = dataset()
+        data["infrastructure"]["coord_scale"] = 0.05
+        data["infrastructure"]["roads"] = [[0, None, [0, 0, 10, 0, 20, 0]]]
+        data["infrastructure"]["rail"] = [[0, "線", [0, 0, 10, 0]]]
+        results, fails = run_checks(data)
+        self.assertEqual(fails, 0)

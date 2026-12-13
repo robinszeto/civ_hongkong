@@ -31,9 +31,11 @@ KMZ_FILE = "CENTERLINE.kmz"
 DATE_FILE = "DATA_LAST_UPDATED_DATE.csv"
 
 CHUNK = 8 << 20
-# One placemark's attribute table arrives as an HTML table inside a CDATA description block.
+# One placemark's attribute table arrives as an HTML table inside a CDATA description block, followed by the
+# geometry: <coordinates>lon lat alt …</coordinates> per LineString.
 DESC_PAT = re.compile(rb"<description><!\[CDATA\[(.*?)\]\]></description>", re.S)
 FIELD_PAT = re.compile(rb"<td>(STREET_ENAME|STREET_CNAME|ELEVATION|ROUTE_NUM)</td>\s*<td>(.*?)</td>", re.S)
+COORD_PAT = re.compile(rb"\s*<coordinates>(.*?)</coordinates>", re.S)
 # Unnamed streets carry a sentinel name in both languages.
 NULLISH = {"", "-", "-99", "–９９", "-９９"}
 
@@ -83,9 +85,57 @@ class HkTdRoads(Source):
             lines = date_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()
             date = lines[-1].strip() if lines else None
 
-        # Stream the (huge) KML once: only the attribute tables are read, geometry is skipped.
+        # Stream the (huge) KML once: attribute tables for every segment, plus the geometry of the
+        # elevated ones (tunnels and flyovers) so the builder can dash exactly those stretches. The scan
+        # splits on </Placemark> so a segment's description and its <coordinates> stay together even
+        # when a chunk boundary falls inside them.
         names: dict[tuple, dict] = {}
+        elevated: list[dict] = []
         n_seg = n_neg = n_pos = 0
+
+        def handle(placemark: bytes) -> None:
+            nonlocal n_seg, n_neg, n_pos
+            m = DESC_PAT.search(placemark)
+            if not m:
+                return
+            fields: dict[str, str | None] = {}
+            for key, val in FIELD_PAT.findall(m.group(1)):
+                fields[key.decode()] = val
+            ename = _clean(fields.get("STREET_ENAME", b""))
+            cname = _clean(fields.get("STREET_CNAME", b""))
+            elev = _elev(fields.get("ELEVATION", b"0"))
+            route = _clean(fields.get("ROUTE_NUM", b""))
+            n_seg += 1
+            if elev < 0:
+                n_neg += 1
+            elif elev > 0:
+                n_pos += 1
+            if elev != 0 and ename is not None:
+                pts: list[list] = []
+                for cm in COORD_PAT.finditer(placemark):
+                    for q in cm.group(1).split():
+                        parts = q.split(b",")
+                        if len(parts) >= 2:
+                            pts.append([round(float(parts[0]), 5), round(float(parts[1]), 5)])
+                if len(pts) >= 2:
+                    elevated.append({"ename": ename, "cname": cname, "elev": elev, "route": route, "line": pts})
+            if ename is None:
+                return
+            key = (ename.casefold(), (cname or "").casefold())
+            rec = names.get(key)
+            if rec is None:
+                names[key] = rec = {"ename": ename, "cname": cname, "lo": elev, "hi": elev,
+                                    "n": 0, "nneg": 0, "npos": 0, "routes": set()}
+            rec["lo"] = min(rec["lo"], elev)
+            rec["hi"] = max(rec["hi"], elev)
+            rec["n"] += 1
+            if elev < 0:
+                rec["nneg"] += 1
+            elif elev > 0:
+                rec["npos"] += 1
+            if route:
+                rec["routes"].add(route)
+
         with zipfile.ZipFile(kmz) as zf:
             with zf.open("doc.kml") as f:
                 buf = b""
@@ -94,49 +144,25 @@ class HkTdRoads(Source):
                     if not chunk:
                         break
                     buf += chunk
-                    last = 0
-                    for m in DESC_PAT.finditer(buf):
-                        last = m.end()
-                        fields: dict[str, str | None] = {}
-                        for key, val in FIELD_PAT.findall(m.group(1)):
-                            fields[key.decode()] = val
-                        ename = _clean(fields.get("STREET_ENAME", b""))
-                        cname = _clean(fields.get("STREET_CNAME", b""))
-                        elev = _elev(fields.get("ELEVATION", b"0"))
-                        route = _clean(fields.get("ROUTE_NUM", b""))
-                        n_seg += 1
-                        if elev < 0:
-                            n_neg += 1
-                        elif elev > 0:
-                            n_pos += 1
-                        if ename is None:
-                            continue
-                        key = (ename.casefold(), (cname or "").casefold())
-                        rec = names.get(key)
-                        if rec is None:
-                            names[key] = rec = {"ename": ename, "cname": cname, "lo": elev, "hi": elev,
-                                                "n": 0, "nneg": 0, "npos": 0, "routes": set()}
-                        rec["lo"] = min(rec["lo"], elev)
-                        rec["hi"] = max(rec["hi"], elev)
-                        rec["n"] += 1
-                        if elev < 0:
-                            rec["nneg"] += 1
-                        elif elev > 0:
-                            rec["npos"] += 1
-                        if route:
-                            rec["routes"].add(route)
-                    buf = buf[last:]  # keep the tail: a match may straddle the chunk boundary
+                    parts = buf.split(b"</Placemark>")
+                    buf = parts.pop()
+                    for p in parts:
+                        handle(p)
+                if buf:
+                    handle(buf)
 
         out = []
         for (ek, zk), rec in sorted(names.items(), key=lambda kv: kv[0][0]):
             out.append({"ename": rec["ename"], "cname": rec["cname"], "lo": rec["lo"], "hi": rec["hi"],
                         "n": rec["n"], "nneg": rec["nneg"], "npos": rec["npos"], "routes": sorted(rec["routes"])})
         print(f"    {n_seg} centreline segments, {len(out)} street names; "
-              f"underground {n_neg}, flyover/bridge {n_pos}")
+              f"underground {n_neg}, flyover/bridge {n_pos}, {len(elevated)} elevated segments kept with geometry")
         return {
             "vintage": f"Transport Department Road Network (2nd generation) CENTERLINE"
                        + (f", updated {date}" if date else ""),
             "_files": [KMZ_FILE, DATE_FILE],
             "names": out,
-            "stats": {"segments": n_seg, "tunnel_segments": n_neg, "flyover_segments": n_pos, "names": len(out)},
+            "elevated": elevated,
+            "stats": {"segments": n_seg, "tunnel_segments": n_neg, "flyover_segments": n_pos, "names": len(out),
+                      "elevated_kept": len(elevated)},
         }
