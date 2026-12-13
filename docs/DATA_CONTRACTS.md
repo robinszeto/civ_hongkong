@@ -4,7 +4,7 @@
 > **數據契約**；設計決定与决策日志見 [HK_PLAN.md](HK_PLAN.md)。
 >
 > * **投影／框架**：等距圓柱投影（原點 114.158°E、22.35°N；`core/geo.py`：`hk_projection()`，92 × 69 地圖公里，
->   0.375 公里六邊形 → 144 × 124 格）。world.json 版本 **1**，發布 `projection`（`min_x, max_y, margin, lon0, lat0`）。
+>   0.5 公里六邊形 → 108 × 93 格；0.375 公里曾試過並回退——該尺度下六邊形的七個投票點落入單一 500 米 MODIS 像素，一次誤判（或 maritime 分區多邊形）即決定整格，曾堵死東部航道並吞沒灣仔–中環海濱）。world.json 版本 **1**，發布 `projection`（`min_x, max_y, margin, lon0, lat0`）。
 >   沒有南海諸島附圖、斷續線、島嶼標注（world.json 無 `inset`/`dash_line`/`islands` 鍵）。
 > * **Id**：分區＝官方一字母區議會分區代號（A–T，無 I/O；沿用 legacy 鍵名 `fips`/`state`/`cbsa`）；
 >   **沒有县級**（world.json 無 `county`/`counties`；站點 `county` 一律 null）。金額單位為**港元（HKD）**。
