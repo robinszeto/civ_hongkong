@@ -29,7 +29,12 @@ REQUIRES = ["hk_boundaries", "natural_earth", "srtm", "etopo", "hk_landcover", "
 PRODUCES = ["_world", "world.json"]
 
 VERSION = 1
-HEX_RADIUS_KM = 0.375  # 0.5 km, cut a further 25%: ~144 × 124 cells over the 92 × 69 km frame
+HEX_RADIUS_KM = 0.5  # ~108 × 93 cells over the 92 × 69 km frame. A 0.375 km terrain grid was tried and
+# reverted: at that scale a hex's seven voting points fit inside one 500 m MODIS pixel, so a single
+# misread (or a maritime district polygon) decides the whole hex — it dammed the eastern harbour
+# channel and swallowed the Wan Chai–Central waterfront, pushing its roads and rail out to sea. The
+# sub-hex resolution lives where it is safe and useful: NETWORK_HEX_RADIUS_KM, the network layer's
+# vertex verdicts.
 
 # Cell owner codes (besides district index >= 0)
 WATER, FOREIGN = -1, -2
