@@ -64,6 +64,8 @@ import time
 import urllib.parse
 from collections import defaultdict
 
+from ..core import paths
+
 from ..core import fetch
 from ..core.geo import Equirect, Shape, ShapeIndex, thin_ring
 from ..core.source import Source, SourceInfo
@@ -127,8 +129,11 @@ def overpass_query(bbox: tuple[float, float, float, float], kind: str) -> str:
     if kind == "rail":
         body = f'way["railway"~"^(rail|light_rail|tram)$"]{b};'
     elif kind == "stations":
-        # nodes carry no geometry: plain `out` with the converted tags (the map draws station dots on the lines)
-        body = f'node["railway"~"^(station|halt)$"]{b};'
+        # nodes carry no geometry: plain `out` with the converted tags (the map draws station dots on the lines).
+        # Union of railway= and public_transport= : some snapshots tag interchange nodes (Admiralty, Central…)
+        # with public_transport= only, and a railway=-only query silently loses them.
+        body = (f'node["railway"~"^(station|halt)$"]{b};'
+                f'node["public_transport"~"^(station|halt)$"]{b};')
     elif kind == "roads":
         body = f'way["highway"~"^({"|".join(ROAD_CLASSES_QUERY)})$"]{b};'
     else:  # rest: rivers, water, runways, ports
@@ -161,6 +166,27 @@ def chunks() -> list[tuple[str, tuple, str]]:
     # mirror can never take the rail lines down with it
     out.append(("overpass/stations.json", BBOX, "stations"))
     return out
+
+
+# The 98 heavy-rail MTR stations (English names), from Wikipedia's "List of MTR stations" (facts used as a
+# completeness roster; the list itself is CC BY-SA). Stations on this roster are placed on the map even when
+# the Overpass snapshot lost the line geometry under them.
+MTR_ROSTER = [
+    "Admiralty", "Exhibition Centre", "Hung Hom", "Mong Kok East", "Kowloon Tong", "Tai Wai", "Sha Tin",
+    "Fo Tan", "Racecourse", "University", "Tai Po Market", "Tai Wo", "Fanling", "Sheung Shui", "Lo Wu",
+    "Lok Ma Chau", "Whampoa", "Ho Man Tin", "Yau Ma Tei", "Mong Kok", "Prince Edward", "Shek Kip Mei",
+    "Lok Fu", "Wong Tai Sin", "Diamond Hill", "Choi Hung", "Kowloon Bay", "Ngau Tau Kok", "Kwun Tong",
+    "Lam Tin", "Yau Tong", "Tiu Keng Leng", "Tsuen Wan", "Tai Wo Hau", "Kwai Hing", "Kwai Fong", "Lai King",
+    "Mei Foo", "Lai Chi Kok", "Cheung Sha Wan", "Sham Shui Po", "Jordan", "Tsim Sha Tsui", "Central",
+    "Kennedy Town", "HKU", "Sai Ying Pun", "Sheung Wan", "Wan Chai", "Causeway Bay", "Tin Hau",
+    "Fortress Hill", "North Point", "Quarry Bay", "Tai Koo", "Sai Wan Ho", "Shau Kei Wan", "Heng Fa Chuen",
+    "Chai Wan", "Tung Chung", "Sunny Bay", "Tsing Yi", "Nam Cheong", "Olympic", "Kowloon", "Hong Kong",
+    "AsiaWorld-Expo", "Airport", "Po Lam", "Hang Hau", "LOHAS Park", "Tseung Kwan O", "Wu Kai Sha",
+    "Ma On Shan", "Heng On", "Tai Shui Hang", "Shek Mun", "City One", "Sha Tin Wai", "Che Kung Temple",
+    "Hin Keng", "Kai Tak", "Sung Wong Toi", "To Kwa Wan", "East Tsim Sha Tsui", "Austin", "Tsuen Wan West",
+    "Kam Sheung Road", "Yuen Long", "Long Ping", "Tin Shui Wai", "Siu Hong", "Tuen Mun", "Disneyland Resort",
+    "South Horizons", "Lei Tung", "Wong Chuk Hang", "Ocean Park",
+]
 
 
 def _fix_bad_names(name, name_en):
@@ -477,7 +503,9 @@ class HkOsm(Source):
         rail: dict[int, list] = defaultdict(list)
         roads: dict[str, list] = defaultdict(list)
         rivers, lakes, runways, ports = [], [], [], []
-        # station / halt nodes come from their own optional chunk: a missing file means no dots, not no lines
+        # station / halt nodes come from their own optional chunk: a missing file means no dots, not no lines.
+        # Only nodes actually tagged railway=station|halt become dots: the public_transport= union in the
+        # query also answers bus stations and minibus termini, which are not rail stops.
         stations: list[dict] = []
         seen_stations: set[tuple] = set()
         stations_file = self.raw_dir / "overpass" / "stations.json"
@@ -485,6 +513,8 @@ class HkOsm(Source):
             try:
                 for e in self._read(stations_file).get("elements") or []:
                     t = e.get("tags") or {}
+                    if t.get("railway") not in ("station", "halt"):
+                        continue
                     name, name_en = t.get("name"), t.get("name:en")
                     lon, lat = e.get("lon"), e.get("lat")
                     if lon is None or lat is None or not (name or name_en):
@@ -497,6 +527,42 @@ class HkOsm(Source):
                                      "lon": round(float(lon), 5), "lat": round(float(lat), 5)})
             except (ValueError, OSError, EOFError) as exc:
                 print(f"    ! stations chunk unreadable, no station dots: {exc}")
+        # supplement: roster stations the mirror snapshots lost, geocoded and vendored under data/raw/hk_osm/
+        # (Nominatim first — the OSM name index; Google Maps where Nominatim has no answer). Same shape,
+        # matched by name against the OSM set above; first file wins.
+        n_supp = 0
+        for supp_name, supp_src in (("stations_nominatim.json", "nominatim"), ("stations_google.json", "google-maps")):
+            supp_file = paths.VENDOR / supp_name
+            if not supp_file.exists():
+                continue
+            try:
+                have = {(s.get("name_en") or s.get("name") or "").strip().casefold() for s in stations}
+                for s in json.loads(supp_file.read_text()):
+                    name, name_en = s.get("name"), s.get("name_en")
+                    if (name_en or name or "").strip().casefold() in have:
+                        continue
+                    # frame bbox, not the district clip: supplement stations sit on district boundaries
+                    # (Choi Hung falls in a Wong Tai Sin notch) and the roster queries are HK-only anyway
+                    if not (BBOX[0] <= s["lat"] <= BBOX[2] and BBOX[1] <= s["lon"] <= BBOX[3]):
+                        continue
+                    stations.append({"name": name, "name_en": name_en,
+                                     "lon": round(float(s["lon"]), 5), "lat": round(float(s["lat"]), 5),
+                                     "supplement": supp_src})
+                    have.add((name_en or name or "").strip().casefold())
+                    n_supp += 1
+            except (ValueError, OSError, KeyError) as exc:
+                print(f"    ! {supp_name} unreadable: {exc}")
+        if n_supp:
+            print(f"    + {n_supp} roster stations supplemented (Nominatim / Google Maps)")
+        # flag the curated roster so the builder places them even where the mirror snapshots lost the
+        # line geometry under them (island lines etc.): names from Wikipedia's List of MTR stations (facts)
+        roster = {n.casefold() for n in MTR_ROSTER}
+        n_roster = 0
+        for s in stations:
+            if (s.get("name_en") or s.get("name") or "").strip().casefold() in roster:
+                s["roster"] = True
+                n_roster += 1
+        print(f"    {n_roster} roster stations flagged")
         n_ways = 0
         for e in ways_d.get("elements", []):
             t = e.get("tags") or {}

@@ -1,0 +1,584 @@
+[
+ {
+  "name_en": "Admiralty",
+  "name": "金鐘廊 Queensway Plaza",
+  "lon": 114.1646458,
+  "lat": 22.2784747
+ },
+ {
+  "name_en": "Exhibition Centre",
+  "name": "會展站 Exhibition Centre Station",
+  "lon": 114.1757081,
+  "lat": 22.2816415
+ },
+ {
+  "name_en": "Hung Hom",
+  "name": "紅磡站 Hung Hom Station",
+  "lon": 114.1819828,
+  "lat": 22.3050328
+ },
+ {
+  "name_en": "Mong Kok East",
+  "name": "旺角東站 Mong Kok East Station",
+  "lon": 114.1722136,
+  "lat": 22.3226161
+ },
+ {
+  "name_en": "Kowloon Tong",
+  "name": "九龍塘站 Kowloon Tong Station",
+  "lon": 114.1759568,
+  "lat": 22.3372538
+ },
+ {
+  "name_en": "Tai Wai",
+  "name": "大圍站 Tai Wai Railway Station",
+  "lon": 114.1803043,
+  "lat": 22.3725768
+ },
+ {
+  "name_en": "Sha Tin",
+  "name": "沙田站 Sha Tin Station",
+  "lon": 114.1878927,
+  "lat": 22.3829944
+ },
+ {
+  "name_en": "Fo Tan",
+  "name": "火炭站 Fo Tan Station",
+  "lon": 114.197949,
+  "lat": 22.3952024
+ },
+ {
+  "name_en": "Racecourse",
+  "name": "馬場 Racecourse",
+  "lon": 114.2028994,
+  "lat": 22.4004756
+ },
+ {
+  "name_en": "University",
+  "name": "大學站 University Station",
+  "lon": 114.2111666,
+  "lat": 22.4124633
+ },
+ {
+  "name_en": "Tai Po Market",
+  "name": "大埔墟站 Tai Po Market Station",
+  "lon": 114.170646,
+  "lat": 22.4442956
+ },
+ {
+  "name_en": "Tai Wo",
+  "name": "太和站 Tai Wo Station",
+  "lon": 114.1607443,
+  "lat": 22.4510517
+ },
+ {
+  "name_en": "Fanling",
+  "name": "粉嶺站 Fanling Station",
+  "lon": 114.1389216,
+  "lat": 22.4909593
+ },
+ {
+  "name_en": "Sheung Shui",
+  "name": "上水 Sheung Shui",
+  "lon": 114.1280233,
+  "lat": 22.5011584
+ },
+ {
+  "name_en": "Lo Wu",
+  "name": "羅湖站 Lo Wu Station",
+  "lon": 114.1131409,
+  "lat": 22.5288679
+ },
+ {
+  "name_en": "Lok Ma Chau",
+  "name": "落馬洲站 Lok Ma Chau Station",
+  "lon": 114.0661814,
+  "lat": 22.5145946
+ },
+ {
+  "name_en": "Whampoa",
+  "name": "黃埔 Whampoa",
+  "lon": 114.1895212,
+  "lat": 22.30504
+ },
+ {
+  "name_en": "Ho Man Tin",
+  "name": "何文田站 Ho Man Tin Station",
+  "lon": 114.1822377,
+  "lat": 22.3110486
+ },
+ {
+  "name_en": "Yau Ma Tei",
+  "name": "油麻地 Yau Ma Tei",
+  "lon": 114.1707938,
+  "lat": 22.3123731
+ },
+ {
+  "name_en": "Mong Kok",
+  "name": "旺角站 Mong Kok Station",
+  "lon": 114.1703817,
+  "lat": 22.3194218
+ },
+ {
+  "name_en": "Prince Edward",
+  "name": "太子站 Prince Edward Station",
+  "lon": 114.1682763,
+  "lat": 22.3245845
+ },
+ {
+  "name_en": "Shek Kip Mei",
+  "name": "石硤尾站 Shek Kip Mei Station",
+  "lon": 114.1692995,
+  "lat": 22.3315145
+ },
+ {
+  "name_en": "Lok Fu",
+  "name": "樂富站 Lok Fu Station",
+  "lon": 114.1869291,
+  "lat": 22.3379085
+ },
+ {
+  "name_en": "Wong Tai Sin",
+  "name": "黃大仙廟 Wong Tai Sin Temple",
+  "lon": 114.1922713,
+  "lat": 22.3418403
+ },
+ {
+  "name_en": "Diamond Hill",
+  "name": "鑽石山站 Diamond Hill Station",
+  "lon": 114.2024111,
+  "lat": 22.3391784
+ },
+ {
+  "name_en": "Choi Hung",
+  "name": "彩虹站 Choi Hung Station",
+  "lon": 114.2101746,
+  "lat": 22.3340444
+ },
+ {
+  "name_en": "Kowloon Bay",
+  "name": "九龍灣站 Kowloon Bay Station",
+  "lon": 114.2140861,
+  "lat": 22.3234807
+ },
+ {
+  "name_en": "Ngau Tau Kok",
+  "name": "牛頭角站 Ngau Tau Kok Station",
+  "lon": 114.2196251,
+  "lat": 22.3150976
+ },
+ {
+  "name_en": "Kwun Tong",
+  "name": "觀塘站 Kwun Tong Station",
+  "lon": 114.2277238,
+  "lat": 22.3115874
+ },
+ {
+  "name_en": "Lam Tin",
+  "name": "藍田站 Lam Tin Station",
+  "lon": 114.2338857,
+  "lat": 22.3065711
+ },
+ {
+  "name_en": "Yau Tong",
+  "name": "油塘 Yau Tong",
+  "lon": 114.2371593,
+  "lat": 22.2977882
+ },
+ {
+  "name_en": "Tiu Keng Leng",
+  "name": "調景嶺站 Tiu Keng Leng Station",
+  "lon": 114.2529634,
+  "lat": 22.3048895
+ },
+ {
+  "name_en": "Tsuen Wan",
+  "name": "荃灣站 Tsuen Wan Station",
+  "lon": 114.1177204,
+  "lat": 22.3736628
+ },
+ {
+  "name_en": "Tai Wo Hau",
+  "name": "大窩口站 Tai Wo Hau Station",
+  "lon": 114.1240438,
+  "lat": 22.3705511
+ },
+ {
+  "name_en": "Kwai Hing",
+  "name": "葵興站",
+  "lon": 114.1314457,
+  "lat": 22.3629161
+ },
+ {
+  "name_en": "Kwai Fong",
+  "name": "葵芳站 Kwai Fong Station",
+  "lon": 114.1280106,
+  "lat": 22.356441
+ },
+ {
+  "name_en": "Lai King",
+  "name": "荔景站 Lai King Station",
+  "lon": 114.1269189,
+  "lat": 22.3486393
+ },
+ {
+  "name_en": "Mei Foo",
+  "name": "美孚站 Mei Foo Station",
+  "lon": 114.1364961,
+  "lat": 22.3388556
+ },
+ {
+  "name_en": "Lai Chi Kok",
+  "name": "荔枝角站 Lai Chi Kok Station",
+  "lon": 114.147984,
+  "lat": 22.3366732
+ },
+ {
+  "name_en": "Cheung Sha Wan",
+  "name": "長沙灣站 Cheung Sha Wan Station",
+  "lon": 114.1563727,
+  "lat": 22.3353251
+ },
+ {
+  "name_en": "Sham Shui Po",
+  "name": "深水埗站 Sham Shui Po Station",
+  "lon": 114.1632473,
+  "lat": 22.3301411
+ },
+ {
+  "name_en": "Jordan",
+  "name": "佐敦站 Jordan Station",
+  "lon": 114.1715605,
+  "lat": 22.3046882
+ },
+ {
+  "name_en": "Tsim Sha Tsui",
+  "name": "尖沙咀站 Tsim Sha Tsui Station",
+  "lon": 114.1722386,
+  "lat": 22.2979767
+ },
+ {
+  "name_en": "Central",
+  "name": "中環 Central",
+  "lon": 114.1580765,
+  "lat": 22.2819377
+ },
+ {
+  "name_en": "Kennedy Town",
+  "name": "堅尼地城站 Kennedy Town Station",
+  "lon": 114.1287835,
+  "lat": 22.2810874
+ },
+ {
+  "name_en": "HKU",
+  "name": "香港大學站 HKU Station",
+  "lon": 114.1341875,
+  "lat": 22.2844491
+ },
+ {
+  "name_en": "Sai Ying Pun",
+  "name": "西營盤 Sai Ying Pun",
+  "lon": 114.1426424,
+  "lat": 22.2854347
+ },
+ {
+  "name_en": "Sheung Wan",
+  "name": "上環站 Sheung Wan Station",
+  "lon": 114.153707,
+  "lat": 22.2858993
+ },
+ {
+  "name_en": "Wan Chai",
+  "name": "灣仔 Wan Chai",
+  "lon": 114.1728604,
+  "lat": 22.2775843
+ },
+ {
+  "name_en": "Tin Hau",
+  "name": "天后站 Tin Hau Station",
+  "lon": 114.1918536,
+  "lat": 22.2827851
+ },
+ {
+  "name_en": "Fortress Hill",
+  "name": "炮台山站 Fortress Hill Station",
+  "lon": 114.1936682,
+  "lat": 22.2882092
+ },
+ {
+  "name_en": "North Point",
+  "name": "北角 North Point",
+  "lon": 114.2007532,
+  "lat": 22.2909093
+ },
+ {
+  "name_en": "Quarry Bay",
+  "name": "鰂魚涌 Quarry Bay",
+  "lon": 114.208992,
+  "lat": 22.2881654
+ },
+ {
+  "name_en": "Tai Koo",
+  "name": "太古站 Tai Koo Station",
+  "lon": 114.2164962,
+  "lat": 22.2851467
+ },
+ {
+  "name_en": "Sai Wan Ho",
+  "name": "西灣河站 Sai Wan Ho Station",
+  "lon": 114.2214024,
+  "lat": 22.2827388
+ },
+ {
+  "name_en": "Shau Kei Wan",
+  "name": "筲箕灣 Shau Kei Wan",
+  "lon": 114.2288905,
+  "lat": 22.279067
+ },
+ {
+  "name_en": "Heng Fa Chuen",
+  "name": "杏花邨 Heng Fa Chuen",
+  "lon": 114.2397196,
+  "lat": 22.2766726
+ },
+ {
+  "name_en": "Chai Wan",
+  "name": "柴灣站 Chai Wan Station",
+  "lon": 114.2373353,
+  "lat": 22.264985
+ },
+ {
+  "name_en": "Tung Chung",
+  "name": "東涌站 Tung Chung Station",
+  "lon": 113.941452,
+  "lat": 22.2893069
+ },
+ {
+  "name_en": "Sunny Bay",
+  "name": "欣澳站 Sunny Bay Station",
+  "lon": 114.028403,
+  "lat": 22.3328588
+ },
+ {
+  "name_en": "Tsing Yi",
+  "name": "青衣站 Tsing Yi Station",
+  "lon": 114.1075872,
+  "lat": 22.3602059
+ },
+ {
+  "name_en": "Nam Cheong",
+  "name": "南昌站 Nam Cheong Station",
+  "lon": 114.1543839,
+  "lat": 22.3272761
+ },
+ {
+  "name_en": "Olympic",
+  "name": "奧運站 Olympic Station",
+  "lon": 114.1605292,
+  "lat": 22.318561
+ },
+ {
+  "name_en": "Kowloon",
+  "name": "九龍站 Kowloon Station",
+  "lon": 114.161843,
+  "lat": 22.305117
+ },
+ {
+  "name_en": "Hong Kong",
+  "name": "香港站 Hong Kong Station",
+  "lon": 114.1589198,
+  "lat": 22.2840984
+ },
+ {
+  "name_en": "AsiaWorld-Expo",
+  "name": "博覽館 AsiaWorld-Expo",
+  "lon": 113.9422214,
+  "lat": 22.3219881
+ },
+ {
+  "name_en": "Airport",
+  "name": "機場 Airport",
+  "lon": 113.936481,
+  "lat": 22.3159193
+ },
+ {
+  "name_en": "Po Lam",
+  "name": "寶琳站 Po Lam Station",
+  "lon": 114.2581797,
+  "lat": 22.3228763
+ },
+ {
+  "name_en": "Hang Hau",
+  "name": "坑口站 Hang Hau Station",
+  "lon": 114.264541,
+  "lat": 22.3156962
+ },
+ {
+  "name_en": "LOHAS Park",
+  "name": "康城站 LOHAS Park Station",
+  "lon": 114.2683377,
+  "lat": 22.2956917
+ },
+ {
+  "name_en": "Tseung Kwan O",
+  "name": "將軍澳站 Tseung Kwan O Station",
+  "lon": 114.2602414,
+  "lat": 22.3086581
+ },
+ {
+  "name_en": "Wu Kai Sha",
+  "name": "烏溪沙站 Wu Kai Sha Station",
+  "lon": 114.2431196,
+  "lat": 22.4285225
+ },
+ {
+  "name_en": "Ma On Shan",
+  "name": "馬鞍山站 Ma On Shan Station",
+  "lon": 114.231925,
+  "lat": 22.4238293
+ },
+ {
+  "name_en": "Heng On",
+  "name": "恆安 Heng On",
+  "lon": 114.2256404,
+  "lat": 22.4172088
+ },
+ {
+  "name_en": "Tai Shui Hang",
+  "name": "大水坑 Tai Shui Hang",
+  "lon": 114.2227469,
+  "lat": 22.4084775
+ },
+ {
+  "name_en": "Shek Mun",
+  "name": "石門 Shek Mun",
+  "lon": 114.2084166,
+  "lat": 22.3877567
+ },
+ {
+  "name_en": "City One",
+  "name": "第一城站 City One Station",
+  "lon": 114.2037321,
+  "lat": 22.382829
+ },
+ {
+  "name_en": "Sha Tin Wai",
+  "name": "沙田圍 Sha Tin Wai",
+  "lon": 114.1949867,
+  "lat": 22.3770341
+ },
+ {
+  "name_en": "Che Kung Temple",
+  "name": "車公廟 Che Kung Temple",
+  "lon": 114.1861755,
+  "lat": 22.3747681
+ },
+ {
+  "name_en": "Hin Keng",
+  "name": "顯徑 Hin Keng",
+  "lon": 114.1707832,
+  "lat": 22.3638791
+ },
+ {
+  "name_en": "Kai Tak",
+  "name": "港鐵 A 出口 MTR Exit A",
+  "lon": 114.2010047,
+  "lat": 22.3297659
+ },
+ {
+  "name_en": "Sung Wong Toi",
+  "name": "宋皇臺站 Sung Wong Toi Station",
+  "lon": 114.1904069,
+  "lat": 22.326139
+ },
+ {
+  "name_en": "To Kwa Wan",
+  "name": "土瓜灣 To Kwa Wan",
+  "lon": 114.1875822,
+  "lat": 22.3168317
+ },
+ {
+  "name_en": "East Tsim Sha Tsui",
+  "name": "尖東站 East Tsim Sha Tsui Station",
+  "lon": 114.1744268,
+  "lat": 22.2953978
+ },
+ {
+  "name_en": "Austin",
+  "name": "柯士甸站 Austin Station",
+  "lon": 114.1668526,
+  "lat": 22.3037518
+ },
+ {
+  "name_en": "Tsuen Wan West",
+  "name": "荃灣西站 Tsuen Wan West Station",
+  "lon": 114.110001,
+  "lat": 22.3684613
+ },
+ {
+  "name_en": "Kam Sheung Road",
+  "name": "錦上路站 Kam Sheung Road Station",
+  "lon": 114.0634532,
+  "lat": 22.4351373
+ },
+ {
+  "name_en": "Yuen Long",
+  "name": "元朗站 Yuen Long Station",
+  "lon": 114.034692,
+  "lat": 22.4461987
+ },
+ {
+  "name_en": "Long Ping",
+  "name": "朗屏站 Long Ping Station",
+  "lon": 114.0271366,
+  "lat": 22.449303
+ },
+ {
+  "name_en": "Tin Shui Wai",
+  "name": "天水圍站 Tin Shui Wai Station",
+  "lon": 114.0030423,
+  "lat": 22.4467929
+ },
+ {
+  "name_en": "Siu Hong",
+  "name": "兆康站 Siu Hong Station",
+  "lon": 113.9781732,
+  "lat": 22.4103076
+ },
+ {
+  "name_en": "Tuen Mun",
+  "name": "屯門站 Tuen Mun Station",
+  "lon": 113.9736321,
+  "lat": 22.3951521
+ },
+ {
+  "name_en": "Disneyland Resort",
+  "name": "迪士尼 Disneyland Resort",
+  "lon": 114.0451403,
+  "lat": 22.3153448
+ },
+ {
+  "name_en": "South Horizons",
+  "name": "海怡半島 South Horizons",
+  "lon": 114.1488018,
+  "lat": 22.242841
+ },
+ {
+  "name_en": "Lei Tung",
+  "name": "利東 Lei Tung",
+  "lon": 114.1561506,
+  "lat": 22.2421762
+ },
+ {
+  "name_en": "Wong Chuk Hang",
+  "name": "黃竹坑站 Wong Chuk Hang Station",
+  "lon": 114.1681156,
+  "lat": 22.2480114
+ },
+ {
+  "name_en": "Ocean Park",
+  "name": "海洋公園 Ocean Park",
+  "lon": 114.1744268,
+  "lat": 22.2487206
+ }
+]

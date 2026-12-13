@@ -424,7 +424,11 @@ def build() -> None:
                     if d <= bd:
                         best, bd = (cls, name), d
         if best is None:
-            continue
+            # roster / supplement stations with no line geometry nearby (mirror snapshots lost the island
+            # lines) still get their dot at the true point; other line-less OSM nodes are noise and stay out
+            if not (s.get("supplement") or s.get("roster")):
+                continue
+            best = (0, None)
         stations.append({"name": s.get("name"), "name_en": s.get("name_en"),
                          "x": round(x, 2), "y": round(y, 2), "line": best[1], "tier": best[0]})
     stations.sort(key=lambda s: (s["tier"], str(s.get("name_en") or s.get("name") or "")))
