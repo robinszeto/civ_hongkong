@@ -531,7 +531,9 @@ class HkOsm(Source):
         # (Nominatim first — the OSM name index; Google Maps where Nominatim has no answer). Same shape,
         # matched by name against the OSM set above; first file wins.
         n_supp = 0
-        for supp_name, supp_src in (("stations_nominatim.json", "nominatim"), ("stations_google.json", "google-maps")):
+        for supp_name, supp_src in (("stations_nominatim.json", "nominatim"),
+                                    ("stations_wikidata.json", "wikidata"),
+                                    ("stations_google.json", "google-maps")):
             supp_file = paths.VENDOR / supp_name
             if not supp_file.exists():
                 continue
