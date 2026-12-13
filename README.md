@@ -82,9 +82,11 @@ uv run python -m unittest discover -s tests
 首次完整运行会向 `data/raw/` 下载约 150 MB（SRTM 瓦片、GEM 电力追踪 CSV、BESS 统计表、Natural Earth、
 Overpass 提取等），之后复用缓存。
 
-**Overpass 镜像说明**：铁路／道路／河流／郊野公園边界来自公共 Overpass API（无密钥）。公共镜像经常过载
-（maps.mail.ru 504）或维护（private.coffee、kumi.systems 数据库错误；overpass-api.de 封锁本网络），管线按
-四象限分块并多轮重试（`pipeline/sources/hk_osm.py`）。若 `fetch hk_osm` 失败，其余数据不受影响；镜像恢复后
+**Overpass 镜像说明**：铁路／道路／河流／郊野公園边界来自公共 Overpass API（无密钥），镜像依序尝试
+maps.mail.ru、overpass.osm.ch、private.coffee、kumi.systems（overpass-api.de 封锁本网络）。公共镜像经常过载
+（maps.mail.ru 504，节点查询尤其如此）或维护（数据库错误），管线按四象限分块并多轮重试
+（`pipeline/sources/hk_osm.py`）；车站节点是独立的可选 chunk，镜像故障只影响车站圆点、不影响线形。
+若 `fetch hk_osm` 失败，其余数据不受影响；镜像恢复后
 重新运行 `uv run python -m pipeline fetch hk_osm && uv run python -m pipeline process hk_osm &&
 uv run python -m pipeline build world infrastructure wonders` 即可补全交通与公园图层。
 maps.mail.ru 在 macOS 上可能需要把 `SSL_CERT_FILE` 指向系统根证书：

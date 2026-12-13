@@ -117,8 +117,6 @@ def overpass_query(bbox: tuple[float, float, float, float], kind: str) -> str:
                 f"out geom;")
     # convert property names containing ":" (e.g. name:en) must be quoted, or Overpass answers 400.
     conv = ",".join(f'"{k}"=t["{k}"]' for k in TAGS)
-    if kind == "stations":
-        return f"[out:json][timeout:240];({body});convert W ::id=id(),{conv};out;"
     if kind == "rail":
         body = f'way["railway"~"^(rail|light_rail|tram)$"]{b};'
     elif kind == "stations":
@@ -131,6 +129,10 @@ def overpass_query(bbox: tuple[float, float, float, float], kind: str) -> str:
                 f'way["natural"="water"]{b};'
                 f'way["aeroway"="runway"]{b};'
                 f'way["landuse"="port"]{b};')
+    if kind == "stations":
+        # plain `out`: nodes keep lat/lon and their tags (a `convert W` would coerce them into ways and drop
+        # the coordinates the station dots need)
+        return f"[out:json][timeout:240];({body});out;"
     return (f"[out:json][timeout:240];({body});"
             f"convert W ::id=id(),{conv},::geom=geom();out geom;")
 
