@@ -205,4 +205,4 @@ Ran 81 tests ... OK
 
 新增的回歸檢查（`world.check()`）：
 `terrain: highest sample 956 m (Tai Mo Shan 957 m)`、`no land hex above 1000 m`、
-`1765/1765 land hexes have a land sample`。
+`1764/1765 land hexes have a land sample`（1 格完全落在水域／零值格，高程由 GEBCO 補位）。
