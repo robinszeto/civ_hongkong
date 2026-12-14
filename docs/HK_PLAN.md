@@ -144,3 +144,6 @@ catalog    → sources.json           （引用清單：url、sha256、bytes、r
     消防處與警務處的 data.gov.hk 資源雖然只列 CSDI 門户，但其 ArcGIS REST 服務
     （`portal.csdi.gov.hk/server/rest/...`）可無密鑰查詢，且帶官方座標；OSM 只作後備。
     消防剔除滅火輪／海上救援局，警署剔除兩個 sub-division，符合「主要設施」的口徑。
+11. **2026-12-14**：渡輪航線不再直接畫 OSM 的碼頭直線——那會在 79/106 條航線切過陸地。改在
+    `build/searoute.py` 以水域格 A* 重新計算：兩端吸附到連通水域、繞過島嶼、量化後再以水域採樣覆核；
+    沒有連通水域的航線略去，不用跨陸直線代替。`infrastructure.check()` 加入「所有航線採樣點都在水面」的回歸檢查。

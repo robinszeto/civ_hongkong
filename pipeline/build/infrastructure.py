@@ -10,6 +10,10 @@ street name when the geometry does not match) says so, or ≥40% of the stretch'
 (the Tuen Mun – Chek Lap Kok Tunnel, the HK–Zhuhai–Macao Bridge link road, the harbour rail tunnels).
 Flyovers over land stay solid roads; a coastal road that only grazes a seaward hex centre stays solid.
 
+Ferry routes (OSM route=ferry) are re-routed over the map's water hexes by build/searoute.py: the source
+two-point lines often cut across headlands, so an A* pass clips them to the frame, snaps the ends to
+connected water, skirts islands and returns a water-only polyline (or is dropped).
+
 Road classes (index order = priority on a shared link pair): motorway, trunk, primary, secondary.
 Rail tiers: 0 heavy rail (MTR heavy rail, East Rail, West Rail), 1 light rail (incl. the airport APM),
 2 tram (Hong Kong Tramways).
@@ -31,6 +35,7 @@ from ..core.geo import MapProjection
 from ..core.hexgrid import HexGrid
 from ..core.store import load_interim, load_interim_payload, write_web
 from .locate import Locator
+from .searoute import WaterRouter
 
 REQUIRES = ["_world", "hk_osm", "hk_td_roads", "cities.json"]
 PRODUCES = ["infrastructure.json"]
@@ -377,6 +382,7 @@ def build() -> None:
     net_grid = HexGrid(**world["net_grid"]) if world.get("net_grid") else grid
     net_owner = world.get("net_owner") or owner
     loc = Locator(world)
+    ferry_router = WaterRouter(grid, owner, world["water"], quantum=COORD_SCALE_KM)
 
     # TD underground centreline vertices (tunnels), bucketed for the per-segment join. Flyovers over land
     # stay solid roads: the dashed crossing class is for tunnels and water spans, not for every viaduct.
@@ -488,15 +494,21 @@ def build() -> None:
             "x": xs, "y": ys, "cell": cell, "county": None, "cbsa": loc.city_of(cell), "state": loc.state_of(cell),
         })
 
-    # --- ferry routes: OSM route=ferry ways, projected and quantized like roads -------------------------
+    # --- ferry routes: re-route the OSM way over water so the dashed line never crosses land ------------
     ferries = []
-    for f in osm.get("ferries") or []:
-        line = []
-        for lon, lat in f.get("line") or []:
-            x, y = proj(lon, lat)
-            line += [int(round(x / COORD_SCALE_KM)), int(round(y / COORD_SCALE_KM))]
+    skipped_ferries = []
+    for f in sorted(osm.get("ferries") or [], key=lambda f: str(f.get("name") or f.get("name_en") or "")):
         name = _clean(f.get("name")) or _clean(f.get("name_en"))
-        if name and len(line) >= 4:
+        pts = [proj(lon, lat) for lon, lat in f.get("line") or []]
+        routed = ferry_router.route(pts) if name and len(pts) >= 2 else None
+        if not routed:
+            if name:
+                skipped_ferries.append(name)
+            continue
+        line = []
+        for x, y in routed:
+            line += [int(round(x / COORD_SCALE_KM)), int(round(y / COORD_SCALE_KM))]
+        if len(line) >= 4:
             ferries.append([name, line])
     ferries.sort(key=lambda f: f[0])
 
@@ -549,6 +561,9 @@ def build() -> None:
     print(f"    roads {len(roads)} polylines, rail {len(rail)} polylines, {len(ports)} ports, "
           f"ferries {len(ferries)}, border posts {len(border_control)}, "
           f"airport {'HKG' if airport else 'missing'}")
+    if skipped_ferries:
+        print(f"    ! {len(skipped_ferries)} ferry route(s) had no connected water path and were skipped: "
+              + "、".join(skipped_ferries[:6]) + ("…" if len(skipped_ferries) > 6 else ""))
 
 
 def check(web_dir: Path) -> list[tuple[str, str]]:
@@ -615,6 +630,30 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
         out.append(("WARN", "no ferry routes (hk_osm ferries chunk missing?)"))
     else:
         out.append(("PASS", f"ferries: {len(ferries)} route segments"))
+        wp = Path(web_dir) / "world.json"
+        if wp.exists():
+            try:
+                world = json.loads(wp.read_text())
+                g = HexGrid(**world["grid"])
+                water = world["water"]
+                scale = infra.get("coord_scale") or 1
+                land = samples = 0
+                for _, line in ferries:
+                    pts = [(line[i] * scale, line[i + 1] * scale) for i in range(0, len(line), 2)]
+                    for a, b in zip(pts, pts[1:]):
+                        n = max(1, math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) / 0.1))
+                        for k in range(n + 1):
+                            t = k / n
+                            c = g.cell_at(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+                            samples += 1
+                            if c >= 0 and water[c] == 0:
+                                land += 1
+                if land:
+                    out.append(("FAIL", f"ferries: {land}/{samples} sampled points on land (water-only routing failed)"))
+                else:
+                    out.append(("PASS", f"ferries: water-only, {samples} sampled points"))
+            except (ValueError, OSError, KeyError) as exc:
+                out.append(("WARN", f"ferries: could not verify water-only routing: {exc}"))
     border = infra.get("border_control") or []
     if len(border) < 8:
         out.append(("WARN", f"border control points: {len(border)}/8 found (OSM snapshot or cache incomplete)"))

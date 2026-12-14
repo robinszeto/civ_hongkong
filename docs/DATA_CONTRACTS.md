@@ -271,8 +271,10 @@
   **道路級**：見 `road_classes`（OSM highway=motorway/trunk/primary/secondary/tertiary/tertiary_link；tertiary 為第五級，以 0.4 km 簡化、最細線寬、自中縮放（MINOR_MIN_RPX=12）才顯示）。
 * **機場**：HKIA 一座；旅客吞吐量 null（AAHK 無開放檔案，notes 說明）；`hub: "L"` 為編輯判断（公開事实）。
 * **港口**：OSM 暫無香港的 landuse=port 用地面，本版不顯示港口數置；吞吐量 null（notes 說明）。
-* **ferries**：OSM `route=ferry` 航線（Overpass 全框查詢），投影為地圖 km、0.1 km 簡化；跨境航線只保留香港範圍內
-  的一段。地圖以虛線航線繪製；`route=ferry` 但屬主題公園筏子的航線已排除。只表示航線位置，班次／票價／載客量為 null。
+* **ferries**：OSM `route=ferry` 航線（Overpass 全框查詢）。原線先裁剪到地圖框，兩端吸附到最近的連通水域
+  （優先最大水域），再以 A* 沿水域格重新計算——加入陸地鄰接與轉向懲罰，令航線離開海岸、繞過島嶼；最後以
+  水域可見性簡化並在量化後覆核。只走水面，於碼頭對開海面結束；沒有連通水域的航線會被略去，從不畫成跨陸
+  直線。跨境航線只保留香港範圍內的一段。`route=ferry` 但屬主題公園筏子的航線已排除；班次／票價／載客量為 null。
 * **border_control**：八個陸路邊境管制站（羅湖、落馬洲、落馬洲支線、文錦渡、沙頭角、深圳灣、香園圍、港珠澳大橋
   香港口岸）。自 OSM `border_control=yes` 及名稱含「管制站」／「港珠澳大橋香港口岸」的地物，過濾巴士／小巴路線後，
   每個管制站按關係＞路徑＞節點取一個代表點（地物中心）。深圳灣管制站港方口岸區在 18 區邊界外，因此其格為海格
