@@ -9,8 +9,9 @@
   all                    fetch + process + build everything, then check
   list                   show sources and builders
   serve                  serve web/ on http://127.0.0.1:8765 (--host 0.0.0.0 when a proxy
-                         fronts it, --port picks the port instead of 8765; main.py reads
-                         PORT and binds 0.0.0.0 for hosts like fadehost.com)
+                         fronts it, --port picks the port instead of 8765; main.py stays
+                         on loopback and finds a free port locally, but when PORT is set
+                         it binds 0.0.0.0:$PORT for hosts like fadehost.com)
   package                build hkciv.zip: the site to upload, with the source code inside
                          as hkciv-source.zip
 

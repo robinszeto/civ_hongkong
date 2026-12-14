@@ -99,7 +99,11 @@ macOS 上也可以直接雙擊 `play.command`。想在前台執行、看即時�
 
 ```bash
 uv run python -m pipeline serve        # http://127.0.0.1:8765
+uv run python main.py                  # 同上，自動選 8765–8965 的第一個空閒端口
 ```
+
+`main.py` 只綁定 127.0.0.1，適合在本機預覽。若設置了 `PORT`（例如托管平台或反向代理），
+它會改為監聽 `0.0.0.0:$PORT`；`PORT=9000 uv run python main.py` 可模擬這種部署方式。
 
 `web/data/` 已生成好，直接執行即可；`web/` 是一個自包含的靜態網站。
 
