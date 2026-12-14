@@ -28,8 +28,9 @@ Process
     module stays independent) is the clip mask: every line is cut to runs of points inside the 18 districts
     (border-crossing lines such as the East Rail Lok Ma Chau Spur end at the border); polygons and parks are
     kept when their centroid is inside. Mainland lines/parks inside the query box are therefore dropped.
-  * Rail tiers: 0 heavy rail (railway=rail; usage test/industrial/military/tourism and disused/abandoned
-    lines excluded), 1 light rail (railway=light_rail, incl. the airport APM), 2 tram (railway=tram).
+  * Rail tiers: 0 heavy rail (railway=rail|subway — the MTR's underground tracks are subway ways, the East
+    Rail is rail; usage test/industrial/military/tourism and disused/abandoned lines excluded),
+    1 light rail (railway=light_rail, incl. the airport APM), 2 tram (railway=tram).
     Monorail/narrow-gauge lines are not queried. Peaks are not fetched: OSM maps HK's summits as nodes,
     and no builder consumes them (the terrain art draws massifs from elevation data alone).
   * Parallel duplicates (double track, dual carriageways) are NOT cut here: dropping points by proximity to an
@@ -127,7 +128,11 @@ def overpass_query(bbox: tuple[float, float, float, float], kind: str) -> str:
     # convert property names containing ":" (e.g. name:en) must be quoted, or Overpass answers 400.
     conv = ",".join(f'"{k}"=t["{k}"]' for k in TAGS)
     if kind == "rail":
-        body = f'way["railway"~"^(rail|light_rail|tram)$"]{b};'
+        # subway: the MTR's underground lines are tagged railway=subway on their track ways (the East Rail is
+        # the exception, tagged railway=rail). Querying only rail|light_rail|tram silently lost every
+        # underground line — Island Line, Tsuen Wan, Kwun Tong, Tung Chung, Airport Express, South Island,
+        # Tseung Kwan O and Disneyland Resort — and left their stations as dots with no track under them.
+        body = f'way["railway"~"^(rail|subway|light_rail|tram)$"]{b};'
     elif kind == "stations":
         # nodes carry no geometry: plain `out` with the converted tags (the map draws station dots on the lines).
         # Union of railway= and public_transport= : some snapshots tag interchange nodes (Admiralty, Central…)
@@ -358,7 +363,7 @@ class HkOsm(Source):
         publisher="OpenStreetMap 貢獻者（經 Overpass API 提取）；裁剪依據民政事務總署區界檔案",
         homepage="https://www.openstreetmap.org/",
         license="© OpenStreetMap contributors，開放數據庫許可協議 ODbL 1.0",
-        description="通過 Overpass API 提取 OpenStreetMap 中香港的鐵路（heavy rail／輕鐵／電車三級）、道路"
+        description="通過 Overpass API 提取 OpenStreetMap 中香港的鐵路（重型鐵路 railway=rail|subway／輕鐵／電車三級）、道路"
         "（motorway／trunk／primary／secondary／tertiary／tertiary_link）、河流、水塘與湖泊（含 multipolygon 關係形）、機場跑道、"
         "港口用地，以及 boundary=national_park 的郊野公園、特別地區、海岸公園、世界地質公園與限制地區"
         "（OSM 附漁農自然護理署／郊野公園及海岸公園管理局的運營者標注與 Wikidata 編號）。所有線形裁剪到 18 個區議會"
@@ -575,12 +580,12 @@ class HkOsm(Source):
             coords = [(float(x), float(y)) for x, y, *_ in geom]
             name, name_en = t.get("name"), t.get("name:en")
             rw = t.get("railway")
-            if rw in ("rail", "light_rail", "tram"):
+            if rw in ("rail", "subway", "light_rail", "tram"):
                 usage = t.get("usage")
                 dis = (t.get("disused") or t.get("abandoned") or "").lower() in ("yes", "alternate", "temporary")
                 if usage in RAIL_BAD_USAGE or dis:
                     continue
-                tier = 0 if rw == "rail" else (1 if rw == "light_rail" else 2)
+                tier = 0 if rw in ("rail", "subway") else (1 if rw == "light_rail" else 2)
                 for run in clip_line(coords):
                     rail[tier].append({"name": name, "name_en": name_en, "line": run})
                 continue

@@ -128,3 +128,7 @@ catalog    → sources.json           （引用清單：url、sha256、bytes、r
 7. **2026-12-14**：HKIA 樞紐分級 L 为編輯判断（每年客運量 > 1,000 万的公開事实），吞吐量仍 null。
 8. **2026-12-14**：地形改用地政總署 5 米 DTM、海深改用 GEBCO 15 角秒（見 [TERRAIN_SOURCES.md](TERRAIN_SOURCES.md)）——
    SRTM／ETOPO1 換成政府與國際海床數據；SRTM 只留作內地與 DTM 無覆蓋處的補位，ETOPO1 已刪除。
+9. **2026-12-14**：鐵路查詢加入 `railway=subway`——港鐵地下路段的軌道在 OSM 是 subway 而非 rail，
+   舊查詢令 8 條市區綫完全沒有線形（98 個車站中 47 個腳下無軌）。同時 `_merge_chains` 改取
+   「最長的**有名**路段」命名，避免一條長無名路段令整條鏈失去綫名；`tools/verify_rail.py` 與
+   `infrastructure.check()` 加入「每條綫的車站都在綫上、98 個車站都在軌道上」的回歸檢查。

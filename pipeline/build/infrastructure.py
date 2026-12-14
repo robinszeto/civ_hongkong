@@ -174,7 +174,10 @@ def _merge_chains(items: list[tuple[list, str]], tol: float = JOIN_TOL_KM) -> li
                 continue
             used.add(seed)
             pts = list(items[seed][0])
-            name = items[seed][1]
+            # Name the chain after its longest *named* way, skipping unnamed ones. Picking the longest way
+            # outright lost the line name whenever a long unnamed stretch happened to be in the chain — which is
+            # how the MTR's tunnel lines ended up partly nameless even when their OSM ways carry names.
+            names = [(len(items[seed][0]), items[seed][1])]
             for end in (0, 1):  # grow the tail, then the head
                 for _ in range(len(members)):
                     tip = pts[-1] if end == 0 else pts[0]
@@ -192,10 +195,13 @@ def _merge_chains(items: list[tuple[list, str]], tol: float = JOIN_TOL_KM) -> li
                     if nxt is None:
                         break
                     used.add(nxt[0])
+                    names.append((len(items[nxt[0]][0]), items[nxt[0]][1]))
                     if end == 0:
                         pts += nxt[1]
                     else:
                         pts = nxt[1] + pts
+            named = [n for n in names if n[1]]
+            name = max(named)[1] if named else ""
             out.append((pts, name))
     return out
 
@@ -513,6 +519,45 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
         out.append(("FAIL", "infrastructure.json has no rail links (MTR missing?)"))
     else:
         out.append(("PASS", f"rail: {len(infra['rail'])} links in {len(infra['rail_tiers'])} tiers"))
+    # Every MTR station on the roster must sit on heavy-rail geometry. The Overpass query once fetched only
+    # railway=rail and missed the underground railway=subway ways, leaving the Island Line (and every other
+    # underground line) as station dots with no track under them; this makes that failure loud.
+    stations = infra.get("stations") or []
+    heavy = [entry for entry in infra.get("rail") or [] if entry[0] == 0]
+    if heavy and stations:
+        try:
+            from ..sources.hk_osm import MTR_ROSTER
+        except Exception:  # pragma: no cover - the roster is a plain constant
+            MTR_ROSTER = []
+        if MTR_ROSTER:
+            scale = infra.get("coord_scale") or 1
+            polys = [[(flat[i] * scale, flat[i + 1] * scale) for i in range(0, len(flat), 2)]
+                     for _, _, flat in heavy]
+            by_name = {(s.get("name_en") or "").strip().casefold(): s for s in stations}
+            off = []
+            for name in MTR_ROSTER:
+                s = by_name.get(name.casefold())
+                if s is None:
+                    off.append(name)
+                    continue
+                best = math.inf
+                for pts in polys:
+                    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+                        dx, dy = bx - ax, by - ay
+                        L = dx * dx + dy * dy
+                        t = 0.0 if L == 0 else max(0.0, min(1.0, ((s["x"] - ax) * dx + (s["y"] - ay) * dy) / L))
+                        best = min(best, math.hypot(s["x"] - (ax + t * dx), s["y"] - (ay + t * dy)))
+                        if best <= 0.5:
+                            break
+                    if best <= 0.5:
+                        break
+                if best > 0.5:
+                    off.append(name)
+            if off:
+                out.append(("FAIL", f"rail: {len(off)}/{len(MTR_ROSTER)} MTR stations are not on a rail line "
+                                    f"({', '.join(off[:6])}{'…' if len(off) > 6 else ''})"))
+            else:
+                out.append(("PASS", f"rail: all {len(MTR_ROSTER)} MTR stations sit on a rail line"))
     if not infra.get("roads"):
         out.append(("WARN", "infrastructure.json has no road links"))
     else:
