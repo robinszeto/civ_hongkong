@@ -45,7 +45,7 @@
   "width": 92.0, "height": 69.0, "margin": 10,
   "projection": {"min_x": -36.0, "max_y": 25.0, "margin": 10.0, "lon0": 114.158, "lat0": 22.35},  // 等距圓柱；讀它，別硬編碼
   "owner":  [int],   // -1 水域，-2 境外陸地（內地海岸，Natural Earth），>=0 為 states 索引（18 區）
-  "elev":   [int],   // 米。陸地：SRTM 陸地採樣均值；水域：ETOPPO1 水下採樣均值（水深 ≤ 0）；無採樣 -4000
+  "elev":   [int],   // 米。陸地：DTM 陸地採樣均值；水域：GEBCO 水下採樣均值（水深 ≤ 0）；無採樣 -4000
   "elev_max": [int], // 米，格內最高陸地採樣（水域為 0，上限 9000）；美術用于積雪
   "water":  [int],   // 0 陸地，1 遠海，2 近岸，3 水塘／湖泊
   "relief": [int],   // 0 平原，1 丘陵，2 山地，3 高山。水域為 0。谷底放寬規則見 tables.notes.relief

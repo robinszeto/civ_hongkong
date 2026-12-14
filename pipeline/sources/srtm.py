@@ -1,8 +1,14 @@
-"""SRTM 30 m land elevation for the Hong Kong map frame.
+"""SRTM 30 m land elevation — fallback for land the territory-wide DTM does not cover.
 
-The hex grid is 500 m, so the map needs elevation finer than ETOPO1's 1 arc-minute (~1.8 km). SRTM (NASA/USG
-Shuttle Radar Topography Mission, 1 arc-second ≈ 30 m) is distributed as 1°×1° HGT tiles through Mapbox's
-public `elevation-tiles-prod` bucket (the same public SRTM distribution many open-source tools use):
+The main land source is now the Lands Department 5 m DTM (`hk_dtm`), which covers Hong Kong itself. The map
+frame also shows the neighbouring mainland (fogged foreign land) and a margin of sea, and the DTM stops at
+the territory: without SRTM those hexes would fall back to GEBCO's 15 arc-second land surface, which is far
+too coarse to tell a Shenzhen hillside from a plain (the build showed 327 → 156 "hills" hexes on the
+mainland). So SRTM stays as the fallback: it is read only where a hex has no DTM sample.
+
+SRTM (NASA/USG Shuttle Radar Topography Mission, 1 arc-second ≈ 30 m) is distributed as 1°×1° HGT tiles
+through Mapbox's public `elevation-tiles-prod` bucket (the same public SRTM distribution many open-source
+tools use):
 
     https://s3.amazonaws.com/elevation-tiles-prod/skadi/N22/N22E113.hgt.gz
     https://s3.amazonaws.com/elevation-tiles-prod/skadi/N22/N22E114.hgt.gz
@@ -10,7 +16,7 @@ public `elevation-tiles-prod` bucket (the same public SRTM distribution many ope
 Each file gunzips to a raw big-endian int16 raster, 3601×3601 samples, first sample = north-west corner.
 The map frame (core/geo.py: lon 113.71–114.61°E, lat 22.04–22.67°N) fits inside the N22 band, so two tiles
 cover it. We sample every 5th point (150 m grid, ~29 samples per 500 m hex); SRTM voids (-32768) and the
-ocean (SRTM is a land DEM; values over water are ~0 or void) are dropped — ocean depth comes from the ETOPO1
+ocean (SRTM is a land DEM; values over water are ~0 or void) are dropped — ocean depth comes from the GEBCO
 source instead. Output is the same parallel-array shape as chinaciv's etopo interim: {lat: [], lon: [], alt: []}.
 """
 
@@ -33,14 +39,15 @@ LON_W, LON_E = 113.69, 114.64
 class Srtm(Source):
     info = SourceInfo(
         id="srtm",
-        title="SRTM 30 米地形（NASA/USG 太空人雷達地形任務）",
+        title="SRTM 30 米地形（NASA/USG 太空人雷達地形任務）——鄰地與 DTM 無覆蓋處的補位",
         publisher="NASA / USG（Shuttle Radar Topography Mission）；經 Mapbox elevation-tiles-prod 公共存儲分發",
         homepage="https://www.earthdata.nasa.gov/learn/tutorials/j-URS-42733306srtm",
         license="SRTM 數據屬公有領域（美國政府作品）；分發副本來自 Mapbox 公共桶",
         description="SRTM 1 角秒（約 30 米）數字高程模型，1°×1° HGT tiles（N22E113、N22E114，覆蓋地圖框架）。"
         "每 5 點取 1（約 150 米網格，每個 500 米六邊形約 29 個採樣點）；SRTM 空洞（-32768）與海洋採樣丢棄，"
-        "海洋深度另取自 ETOPO1。每個六邊形的地形（平原、丘陵、山地、高山）由其內部陸地採樣點的平均高程與起伏（標準差）決定。",
-        used_for=["地形（丘陵、山地）", "山體暈渲", "山峰高度"],
+        "海洋深度另取自 GEBCO。香港陸地高程以地政總署 5 米 DTM 為準（hk_dtm），本數據只作補位："
+        "地圖框架內的鄰地（內地）以及 DTM 沒有覆蓋的格子。",
+        used_for=["鄰地（內地）地形", "DTM 無覆蓋處的補位"],
     )
 
     def fetch(self, force: bool = False) -> None:

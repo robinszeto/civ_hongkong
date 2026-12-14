@@ -249,3 +249,18 @@ def discard(source_id: str, rel_path: str) -> None:
     manifest = read_manifest(source_id)
     if manifest.pop(rel_path, None) is not None:
         atomic_write_text(manifest_path(source_id), json.dumps(manifest, indent=2, sort_keys=True))
+
+
+def request_json(url: str, payload: dict | None = None, timeout: int = 120):
+    """GET `url` (or POST `payload` as JSON) and return the decoded body.
+
+    Not cached and not recorded in the manifest: this is for APIs around a download (e.g. GEBCO's
+    subset queue) where the value is only valid for this run.
+    """
+    if OFFLINE:
+        raise OfflineError(f"--offline: cannot call {url}")
+    data = None if payload is None else json.dumps(payload).encode()
+    headers = None if payload is None else {"Content-Type": "application/json"}
+    with urllib.request.urlopen(_request(url, data=data, headers=headers), timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+

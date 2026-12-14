@@ -8,7 +8,7 @@
 
 - **可視化作品（不是遊戲）**：地圖上沒有虛構內容。每一塊地形、每一個分區、每一個數字都來自公開數據，
   並可在應用內的「百科 → 數據來源」追溯到具體檔案（sha256、下載日期）。
-- **第一階段包含**：地形（SRTM 30 米）、土地覆蓋（MODIS）、18 個區議會分區（著色＋旗標＋面板）、
+- **第一階段包含**：地形（地政總署 5 米 DTM）、海洋深度（GEBCO 15 角秒）、土地覆蓋（MODIS）、18 個區議會分區（著色＋旗標＋面板）、
   人口／面積／密度／扶養比（政府統計處）、就業與行業結構（業務機構統計）、2021 年人口普查檔案、
   全港 GDP 與三次產業、铁路／道路／机场／港口（OpenStreetMap）、发电廠（GEM）、
   郊野公園体系与大學（OSM＋教資會）、百科、分享與導航。
@@ -26,7 +26,8 @@
   其中約 1,700 格為陸地。chinaciv 用 25 公里格覆盖全国；香港的尺度小 5,000 倍，格也相应缩小 50 倍。
 - **沒有的東西**：南海諸島附圖、斷續線、島嶼標注、未定国界——全部移除（world.json v1 無 `inset`/`dash_line`/
   `islands` 鍵）。唯一的「国界」是本港与內地的陸路邊境（分區陸地格与境外格相鄰的邊）。
-- **座標系**：各發布者的原發布座標（WGS-84 理解），未作轉換；500 米格下任何基座差异可忽略。
+- **座標系**：各發布者的原發布座標（WGS-84 理解）；地政總署 DTM 是香港 1980 方格網（EPSG:2326），
+  以 `core/hk80.py` 的七參數 Helmert 轉為 WGS-84（與 pyproj 對照誤差 < 1 毫米）；500 米格下其餘基座差异可忽略。
 
 ## 3. 行政層级：一級（區）
 
@@ -50,8 +51,8 @@
 | 人口普查档案 | 2021 年人口普查區议会分區數據 DC_21C.CSV（census2021.gov.hk） | 城市界面的分區檔案（約 109 項指標） |
 | 郊野公園統計 | 漁農自然護理署 countrypark_statistic_tc.csv | 百科背景數字（全港Visitor等） |
 | 大學 | 教資會 UGC-Funded-Institutions_TC.csv | 奇觀：八所資助院校（官方座標） |
-| 地形 | SRTM 1 角秒（30 米），Mapbox elevation-tiles-prod 公共桶（N22E113/114.hgt.gz），每 5 点取 1 | 陸地高程、起伏暈渲 |
-| 海洋深度 | ETOPO1 1 角秒（NOAA ERDDAP） | 海洋／近岸著色、水深 |
+| 地形 | 地政總署 5 米數碼地形模型（DTM，ESRI ASCII grid，EPSG:2326／HKPD），每 20 格取 1（約 100 米） | 陸地高程、起伏暈渲 |
+| 海洋深度 | GEBCO 2026 全球 15 角秒（download.gebco.net 子集服務） | 海洋／近岸著色、水深 |
 | 土地覆蓋 | MODIS MCD12Q1 v061 IGBP 2024（NASA GIBS WMS，0.005°≈500 米） | 地表類型与占比 |
 | 铁路／道路／河流／水塘／跑道／郊野公園邊界 | OpenStreetMap（Overpass API，mail.ru 等鏡像），裁剪到區界 | 地塊改良、奇觀邊界、河流水塘 |
 | 发电廠 | Global Energy Monitor GIPT（CC BY 4.0），country-area1 = Hong Kong | 資源層（发电廠） |
@@ -125,3 +126,5 @@ catalog    → sources.json           （引用清單：url、sha256、bytes、r
 6. **2026-12-14**：Overpass 鏡像順序 mail.ru → private.coffee → kumi（overpass-api.de 封鎖本網絡）；
    查詢按四象限分塊＋多輪重試（鏡像 Frequently 504/400）。
 7. **2026-12-14**：HKIA 樞紐分級 L 为編輯判断（每年客運量 > 1,000 万的公開事实），吞吐量仍 null。
+8. **2026-12-14**：地形改用地政總署 5 米 DTM、海深改用 GEBCO 15 角秒（見 [TERRAIN_SOURCES.md](TERRAIN_SOURCES.md)）——
+   SRTM／ETOPO1 換成政府與國際海床數據；SRTM 只留作內地與 DTM 無覆蓋處的補位，ETOPO1 已刪除。

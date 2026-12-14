@@ -3,7 +3,8 @@
 Hong Kong edition (docs/HK_PLAN.md §2, §5.1). The frame and projection are fixed in core/geo.py (equirectangular
 centred on 114.158°E / 22.35°N; 92 × 69 map km, 0.375 km hexes → ~144 × 124 cells). The territory and the 18
 District Council districts come only from hk_boundaries (Home Affairs Department); neighbouring mainland coasts
-come from Natural Earth (foreign land, fogged). SRTM 30 m gives land elevation, ETOPO1 the sea depth, MODIS
+come from Natural Earth (foreign land, fogged). The Lands Department 5 m DTM gives land elevation (SRTM 30 m
+fills in the neighbouring mainland it does not cover), the GEBCO 15 arc-second grid the sea depth, MODIS
 MCD12Q1 (via NASA GIBS) the land cover, and hk_osm (OpenStreetMap) the rivers, reservoirs and park boundaries.
 
 There is no county tier, no South China Sea inset, no dashed line and no island-label machinery here: Hong Kong
@@ -25,7 +26,7 @@ from ..core.geo import MAP_HEIGHT_KM, MAP_WIDTH_KM, Shape, ShapeIndex, hk_projec
 from ..core.hexgrid import SQRT3, HexGrid
 from ..core.store import load_interim, save_interim, write_web
 
-REQUIRES = ["hk_boundaries", "natural_earth", "srtm", "etopo", "hk_landcover", "hk_osm"]
+REQUIRES = ["hk_boundaries", "natural_earth", "hk_dtm", "srtm", "gebco", "hk_landcover", "hk_osm"]
 PRODUCES = ["_world", "world.json"]
 
 VERSION = 1
@@ -50,13 +51,13 @@ NOTICE = {
 # --- tables (written to world.json so the frontend and Almanac read one definition) -------------------------
 
 LAND, OCEAN, COAST, LAKE = range(4)
-TIDAL_SEA_SHARE = 0.5  # share of ETOPO samples below 0 m that keeps a sea-centred hex as water
+TIDAL_SEA_SHARE = 0.5  # share of GEBCO samples below 0 m that keeps a sea-centred hex as water
 COAST_DEPTH_M = -200
 WATER_TABLE = [
     {"id": LAND, "name": "陸地", "rule": "六邊形的 7 個採樣點（中心 + 6 個）中至少 4 個落在區議會分區邊界（民政事務總署）或"
      "鄰地（Natural Earth）輪廓內；水塘／湖泊輪廓（OpenStreetMap）優先於分區邊界（集水庫為水域）。"},
-    {"id": OCEAN, "name": "遠海", "color": "#1b4266", "rule": "深於 200 米且不與陸地相鄰的海域（ETOPO1 水深）。"},
-    {"id": COAST, "name": "近海", "color": "#2d6d97", "rule": "與陸地六邊形相鄰，或 ETOPO1 平均水深淺於 200 米的海域。"},
+    {"id": OCEAN, "name": "遠海", "color": "#1b4266", "rule": "深於 200 米且不與陸地相鄰的海域（GEBCO 水深）。"},
+    {"id": COAST, "name": "近海", "color": "#2d6d97", "rule": "與陸地六邊形相鄰，或 GEBCO 平均水深淺於 200 米的海域。"},
     {"id": LAKE, "name": "水塘／湖泊", "color": "#3a80b0", "rule": "多數採樣點落在 OpenStreetMap 的水塘／湖泊輪廓（船灣淡水湖、"
      "萬宜水庫、城門水塘等）內的水域六邊形。"},
 ]
@@ -64,10 +65,10 @@ WATER_TABLE = [
 WATER_NOTE = (
     "區議會分區輪廓（民政事務總署）與 Natural Earth 鄰地輪廓在邊境一處銜接；重疊處以分區邊界為準（先判分區）。"
     "水塘／湖泊輪廓（hk_osm，OpenStreetMap）先於分區邊界判定，因此水塘格為水域（水塘／湖泊類），不屬於任何分區。"
-    "ETOPO1 平均高程高於海平面（且不到一半採樣點低於海平面）的海洋六邊形，若位於邊境帶（同時與本港和鄰地陸地相鄰），"
+    "GEBCO 平均高程高於海平面（且不到一半採樣點低於海平面）的海洋六邊形，若位於邊境帶（同時與本港和鄰地陸地相鄰），"
     "或所屬水體是陸包圍的孤立小水體（四格以下，MODIS 將陸地誤判為水），則改為陸地，歸屬相鄰陸地中的多數；"
     "與外海相通的水體（維多利亞港及其航道）一律保留為水域。"
-    "海洋六邊形的高程為其低於海平面的 ETOPO1 採樣點平均值（即水深）。"
+    "海洋六邊形的高程為其低於海平面的 GEBCO 採樣點平均值（即水深）。"
 )
 
 FLAT, HILLS, MOUNTAINS, PEAKS = range(4)
@@ -85,8 +86,8 @@ RELIEF_TABLE = [
     {"id": PEAKS, "name": "高山", "rule": f"平均高程 ≥ {RELIEF_PEAK_MEAN} 米（大帽山、大嶼山等山脊）。"},
 ]
 RELIEF_NOTE = (
-    "取自 SRTM 30 米地形（每 5 點取 1，約 150 米網格，每個六邊形約 29 個採樣點），只用高程 ≥ −100 米的採樣點，"
-    "海灣和海底不計；若六邊形沒有 SRTM 採樣點則改用 ETOPO1。"
+    "取自地政總署 5 米數碼地形模型（DTM，每 20 格取 1，約 100 米網格，每個六邊形約 65 個採樣點），"
+    "只用高程 > 0 的陸地格，海面和水塘（以 0 表示）不計；若六邊形沒有 DTM 採樣點則改用 GEBCO。"
     f"若六邊形較低的 60% 採樣點是平坦低地（相差不到 40 米且低於 200 米），起伏降低一級（谷底／urban 平原）。"
     "水域六邊形一律為平原。"
 )
@@ -294,23 +295,24 @@ def _mean_std(st):
 NETWORK_HEX_RADIUS_KM = HEX_RADIUS_KM * 0.75
 
 
-def rasterise_ownership(grid, radius, proj, srtm, etopo, dist_idx, foreign_idx, lake_idx, modis_water):
+def rasterise_ownership(grid, radius, proj, land_dems, sea_dem, dist_idx, foreign_idx, lake_idx, modis_water):
     """Per-cell ownership + water class: majority of 7 sample points (centre plus six at 60% of the radius),
     lake > MODIS water > district (tested before any Natural Earth country) > foreign > sea; then the sliver
     fix (border gaps and small isolated MODIS-misread pockets become land; water bodies that open into the
     sea never do). Returns (owner, water, stats_all, below_sea). Run for the terrain grid and for the finer
-    network grid."""
+    network grid. `land_dems` is a sequence of land DEMs, in precedence order."""
     stats_all = [[0, 0.0, 0.0] for _ in range(grid.size)]
     below_sea = [0] * grid.size
-    for lat, lon, alt in zip(srtm["lat"], srtm["lon"], srtm["alt"]):
-        i = grid.cell_at(*proj(lon, lat))
-        if i < 0:
-            continue
-        st = stats_all[i]
-        st[0] += 1
-        st[1] += alt
-        st[2] += alt * alt
-    for lat, lon, alt in zip(etopo["lat"], etopo["lon"], etopo["alt"]):
+    for dem in land_dems:
+        for lat, lon, alt in zip(dem["lat"], dem["lon"], dem["alt"]):
+            i = grid.cell_at(*proj(lon, lat))
+            if i < 0:
+                continue
+            st = stats_all[i]
+            st[0] += 1
+            st[1] += alt
+            st[2] += alt * alt
+    for lat, lon, alt in zip(sea_dem["lat"], sea_dem["lon"], sea_dem["alt"]):
         i = grid.cell_at(*proj(lon, lat))
         if i < 0:
             continue
@@ -412,8 +414,9 @@ def flat(pts, nd: int = 1) -> list:
 def build() -> None:
     bounds = load_interim("hk_boundaries")
     ne = load_interim("natural_earth")
+    land_dem = load_interim("hk_dtm")
     srtm = load_interim("srtm")
-    etopo = load_interim("etopo")
+    sea_dem = load_interim("gebco")
     lc = load_interim("hk_landcover")
     osm = load_interim("hk_osm")
 
@@ -437,12 +440,14 @@ def build() -> None:
     lake_idx = ShapeIndex(lake_shapes, cell_km=2.0)
 
     # --- elevation statistics per hex (land side) -------------------------------------------------------
-    # SRTM (150 m grid) is the land DEM; ETOPO1 (1 arc-min) supplies sea depth and fills gaps. The ownership
-    # verdicts (and the all-sample stats they need) come from rasterise_ownership below.
+    # The Lands Department DTM (100 m sample) is the land DEM; SRTM (150 m) fills in the neighbouring
+    # mainland, which the territory-wide DTM does not cover, and any other hex it has no sample for; GEBCO
+    # (15 arc-second) supplies sea depth and fills gaps. The ownership verdicts (and the all-sample stats
+    # they need) come from rasterise_ownership below.
     stats_land = [[0, 0.0, 0.0] for _ in range(grid.size)]
     samples_land = [[] for _ in range(grid.size)]
     below_sum = [0.0] * grid.size
-    for lat, lon, alt in zip(srtm["lat"], srtm["lon"], srtm["alt"]):
+    for lat, lon, alt in zip(land_dem["lat"], land_dem["lon"], land_dem["alt"]):
         i = grid.cell_at(*proj(lon, lat))
         if i < 0 or alt < LAND_MIN_ALT_M:
             continue
@@ -451,7 +456,17 @@ def build() -> None:
         st[1] += alt
         st[2] += alt * alt
         samples_land[i].append(alt)
-    for lat, lon, alt in zip(etopo["lat"], etopo["lon"], etopo["alt"]):
+    covered = [st[0] > 0 for st in stats_land]  # hexes the DTM speaks for
+    for lat, lon, alt in zip(srtm["lat"], srtm["lon"], srtm["alt"]):
+        i = grid.cell_at(*proj(lon, lat))
+        if i < 0 or alt < LAND_MIN_ALT_M or covered[i]:
+            continue
+        st = stats_land[i]
+        st[0] += 1
+        st[1] += alt
+        st[2] += alt * alt
+        samples_land[i].append(alt)
+    for lat, lon, alt in zip(sea_dem["lat"], sea_dem["lon"], sea_dem["alt"]):
         if alt < 0:
             i = grid.cell_at(*proj(lon, lat))
             if i >= 0:
@@ -471,12 +486,12 @@ def build() -> None:
         return ow_groups.get(str(ow_legend.get(ch, 0)), "nodata") == "water"
 
     owner, water, stats_all, below_sea = rasterise_ownership(
-        grid, HEX_RADIUS_KM, proj, srtm, etopo, dist_idx, foreign_idx, lake_idx, modis_water)
+        grid, HEX_RADIUS_KM, proj, (land_dem, srtm), sea_dem, dist_idx, foreign_idx, lake_idx, modis_water)
 
     # Sub-hex network grid (see NETWORK_HEX_RADIUS_KM): the network layer's vertex verdicts.
     net_grid = HexGrid.covering(width, height, NETWORK_HEX_RADIUS_KM)
     net_owner, net_water, _, _ = rasterise_ownership(
-        net_grid, NETWORK_HEX_RADIUS_KM, proj, srtm, etopo, dist_idx, foreign_idx, lake_idx, modis_water)
+        net_grid, NETWORK_HEX_RADIUS_KM, proj, (land_dem, srtm), sea_dem, dist_idx, foreign_idx, lake_idx, modis_water)
     print(f"    network grid {net_grid.cols}×{net_grid.rows} = {net_grid.size} hexes of {NETWORK_HEX_RADIUS_KM:g} km")
 
     # --- elevation, water depth classes and relief -------------------------------------------------------
@@ -683,6 +698,25 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
         out.append(("FAIL", f"districts without any land hex: {missing}"))
     else:
         out.append(("PASS", f"all {len(codes)} districts own land hexes"))
+    # terrain sources (Lands Department DTM + GEBCO): the summit and the land coverage must not drift.
+    elev_max = w.get("elev_max") or []
+    elev = w.get("elev") or []
+    peak = max(elev_max) if elev_max else 0
+    if 950 <= peak <= 960:
+        out.append(("PASS", f"terrain: highest sample {peak} m (Tai Mo Shan 957 m)"))
+    else:
+        out.append(("WARN", f"terrain: highest sample {peak} m, expected 950–960 m (DTM source?)"))
+    land = [i for i, o in enumerate(owner) if o >= 0]
+    no_sample = sum(1 for i in land if i < len(elev_max) and elev_max[i] == 0)
+    if no_sample <= max(10, len(land) // 200):
+        out.append(("PASS", f"terrain: {len(land) - no_sample}/{len(land)} land hexes have a land sample"))
+    else:
+        out.append(("WARN", f"terrain: {no_sample}/{len(land)} land hexes without a land sample (DTM mask?)"))
+    too_high = [i for i in land if i < len(elev) and elev[i] > 1000]
+    if too_high:
+        out.append(("FAIL", f"terrain: {len(too_high)} land hexes above 1000 m (Hong Kong's highest is 957 m)"))
+    else:
+        out.append(("PASS", "terrain: no land hex above 1000 m"))
     big = sorted(range(len(codes)), key=lambda k: -sizes.get(k, 0))[:3]
     if {codes[k] for k in big} != {"T", "S", "R"}:  # Islands / Kwai Tsing? — calibrated below from real data
         out.append(("NOTE", f"largest districts by hexes: {[codes[k] for k in big]}"))

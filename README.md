@@ -2,7 +2,8 @@
 
 > **本地圖僅供個人學習、研究使用。** 行政邊界依據民政事務總署開放數據「區界」檔案繪製；
 > 交通與水文線形取自 OpenStreetMap（© OpenStreetMap contributors，ODbL 1.0）；
-> 地形取自 SRTM（NASA/USG）與 ETOPO1（NOAA）；土地覆蓋取自 MODIS（NASA）；發電廠數據來自 Global Energy Monitor（CC BY 4.0）。
+> 地形取自地政總署 5 米數碼地形模型（DTM）；海洋深度取自 GEBCO（15 角秒）；土地覆蓋取自 MODIS（NASA）；
+> 發電廠數據來自 Global Energy Monitor（CC BY 4.0）。
 
 hkciv 是一個**視覺化作品（不是遊戲）**：把真實的中華人民共和國香港特別行政區畫成回合制 4X 策略遊戲
 （《文明》風格）的六邊形地圖。地形來自真實高程與土地覆蓋；18 個區議會分區各有一面旗標，上面的人口與產出
@@ -18,7 +19,7 @@ hkciv 是一個**視覺化作品（不是遊戲）**：把真實的中華人民�
 ## 第一階段包含什麼
 
 - **地圖**：0.5 公里六邊形網格（等距圓柱投影，原點 114.158°E / 22.35°N，108×93 格，約 1,850 個本港陸地格）。
-  地形取自 SRTM 30 米高程（每 5 點取 1，約 150 米網格）與 MODIS 土地覆蓋（MCD12Q1 IGBP 2024，500 米），
+  地形取地政總署 5 米數碼地形模型（DTM，每 20 格取 1，約 100 米網格）與 MODIS 土地覆蓋（MCD12Q1 IGBP 2024，500 米），
   畫出森林、耕地、草地、灌叢、濕地、城鎮與裸地；主要河流（城門河、梧桐河等）與水塘（船灣淡水湖、萬宜水庫等）
   取自 OpenStreetMap；分區按顏色區分並標註繁體中文名。
 - **疆域**：按民政事務總署區界檔案繪製 18 個區議會分區（港島 4 區、九龍 5 區、新界 9 區）；本圖唯一的陸地
@@ -79,7 +80,7 @@ uv run python -m pipeline all --offline   # 只用已快取的下載，不連網
 uv run python -m unittest discover -s tests
 ```
 
-首次完整執行會向 `data/raw/` 下載約 150 MB（SRTM 瓦片、GEM 電力追蹤 CSV、BESS 統計表、Natural Earth、
+首次完整執行會向 `data/raw/` 下載約 300 MB（地政總署 DTM、GEBCO 子集、SRTM 瓦片、GEM 電力追蹤 CSV、BESS 統計表、Natural Earth、
 Overpass 提取等），之後重用快取。
 
 **Overpass 鏡像說明**：鐵路／道路／河流／郊野公園邊界來自公共 Overpass API（無密鑰），鏡像依序嘗試
@@ -140,8 +141,8 @@ docs/         DATA_CONTRACTS.md（每個數據文件的格式，管線與瀏覽�
 | 人口普查檔案 | 2021 年人口普查分區數據 DC_21C.CSV（census2021.gov.hk） | 城市介面的分區檔案（約 109 項指標） |
 | 郊野公園統計 | 漁農自然護理署 countrypark_statistic CSV | 百科背景數字 |
 | 大學 | 教資會 UGC-Funded-Institutions CSV | 奇觀：八所資助院校（官方座標） |
-| 地形 | SRTM 1 角秒（NASA/USG），經 Mapbox elevation-tiles-prod 公共桶 | 陸地高程、起伏暈渲 |
-| 海洋深度 | ETOPO1 1 角秒（NOAA NCEI，經 ERDDAP） | 海洋／近岸著色、水深 |
+| 地形 | 地政總署 5 米數碼地形模型（DTM，EPSG:2326／HKPD），經 data.gov.hk | 陸地高程、起伏暈渲 |
+| 海洋深度 | GEBCO 2026 全球 15 角秒地形（download.gebco.net 子集服務） | 海洋／近岸著色、水深 |
 | 土地覆蓋 | MODIS MCD12Q1 v061 IGBP 2024（NASA GIBS WMS） | 地表類型與佔比 |
 | 鐵路／道路／河流／水塘／山峰／跑道／郊野公園邊界 | OpenStreetMap（Overpass API 提取） | 地塊改良、奇觀邊界、河流水塘 |
 | 發電廠 | Global Energy Monitor GIPT（CC BY 4.0） | 資源層（發電廠） |
@@ -164,7 +165,8 @@ docs/         DATA_CONTRACTS.md（每個數據文件的格式，管線與瀏覽�
 - 本地圖僅供個人學習、研究使用，不含任何軍事內容。
 - 行政邊界只採用民政事務總署開放數據；內地海岸輪廓取自 Natural Earth，僅作背景。
 - OpenStreetMap 數據遵循 ODbL 1.0（需署名「© OpenStreetMap contributors」）；GEM 數據遵循 CC BY 4.0；
-  Wikidata CC0；Natural Earth 公有領域；SRTM／ETOPO1／MODIS 為美國政府作品（公有領域）。
+  Wikidata CC0；Natural Earth 公有領域；MODIS 為美國政府作品（公有領域）；地政總署 DTM 依 DATA.GOV.HK
+  使用條款使用（須標明來源並承認政府知識產權）；GEBCO 依其使用條款（須註明 GEBCO Compilation Group）。
 - 上述說明同時顯示在應用的「幫助」（`?`）與「百科 → 地圖說明 / 數據來源」中。
 
 ### 致謝與許可
