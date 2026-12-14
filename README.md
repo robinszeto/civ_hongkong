@@ -44,14 +44,18 @@ hkciv 是一個**視覺化作品（不是遊戲）**：把真實的中華人民�
   家庭住戶收入中位數、租金中位數、樓面面積、同區工作人口等）、交通與奇觀、資源和同規模分區比較
   （如 `#city=S&view=city` 打開葵青）。
 - **地塊改良**：鐵路三級（重型鐵路／輕鐵／電車）、道路四級（快速公路／主幹路／主要道路／次要道路，
-  OpenStreetMap）；赤鱲角機場（AAHK 官方客運統計無開放檔案，吞吐量留空並註明）；葵青貨櫃碼頭等港口用地
-  （吞吐量同理）。
+  OpenStreetMap）、渡輪航線（OSM `route=ferry`，虛線示意）、八個陸路邊境管制站（羅湖、落馬洲、落馬洲支線、
+  文錦渡、沙頭角、深圳灣、香園圍、港珠澳大橋香港口岸；位置取自 OSM 地物中心，不含出入境人次）；
+  赤鱲角機場（AAHK 官方客運統計無開放檔案，吞吐量留空並註明）；葵青貨櫃碼頭等港口用地（吞吐量同理）。
 - **資源**：發電廠（Global Energy Monitor GIPT 追蹤的 HK 運行中機組：青山、南丫等，按銘牌容量）。
   本港沒有商業礦山與油氣田——應用內明說，而不是留一個無解釋的空層。
+- **透鏡**：人口密度與就業密度（`lenses.json`，對數色階；按區設定數值，套用到該區全部陸地六邊形）。
+- **時間滑桿**：2002–2025 年人口序列（每區 `pop_series`）與 2000–2025 年全港 GDP 序列（310-34102）。
+  拖動年份會把旗標人口與按年增長改成該年，並在頂欄顯示該年全港人口與 GDP；分區 GDP 官方不發布，維持「–」。
 - **奇觀**（按公開規則選取）：全部郊野公園、特別地區、海岸公園／保護區、世界地質公園、限制地區、
   自然生態公園（OSM boundary=national_park，附漁農自然護理署運營者標註與 Wikidata 編號，面積由邊界計算）
   與全部八所教資會資助院校（官方座標）。
-- **百科（Almanac）**：關於本圖、地圖說明（邊界來源與統計口徑）、產出、分區、地形、資源、地塊改良、奇觀、
+- **百科（Almanac）**：關於本圖、地圖說明（邊界來源與統計口徑）、產出、分區、地形、資源、地塊改良、透鏡、奇觀、
   數據來源（每個來源的發布者、許可、所用文件的 URL 與下載日期）。
 - **分享與導覽**：地址欄始終保存當前視圖；`/` 搜尋分區（支援中英文），`?` 查看快捷鍵；手機可用。
 
@@ -83,13 +87,13 @@ uv run python -m unittest discover -s tests
 首次完整執行會向 `data/raw/` 下載約 300 MB（地政總署 DTM、GEBCO 子集、SRTM 瓦片、GEM 電力追蹤 CSV、BESS 統計表、Natural Earth、
 Overpass 提取等），之後重用快取。
 
-**Overpass 鏡像說明**：鐵路／道路／河流／郊野公園邊界來自公共 Overpass API（無密鑰），鏡像依序嘗試
+**Overpass 鏡像說明**：鐵路／道路／河流／渡輪航線／郊野公園邊界來自公共 Overpass API（無密鑰），鏡像依序嘗試
 maps.mail.ru、overpass.osm.ch、private.coffee、kumi.systems（overpass-api.de 封鎖本網絡）。公共鏡像經常過載
 （maps.mail.ru 504，節點查詢尤其如此）或維護（資料庫錯誤），管線按四象限分塊並多輪重試
-（`pipeline/sources/hk_osm.py`）；車站節點是獨立的可選 chunk，鏡像故障只影響車站圓點、不影響線形。
-若 `fetch hk_osm` 失敗，其餘數據不受影響；鏡像恢復後
+（`pipeline/sources/hk_osm.py`）；車站節點、渡輪航線與邊境管制站是獨立的可選 chunk，鏡像故障只影響該層、
+不影響線形。若 `fetch hk_osm` 失敗，其餘數據不受影響；鏡像恢復後
 重新執行 `uv run python -m pipeline fetch hk_osm && uv run python -m pipeline process hk_osm &&
-uv run python -m pipeline build world infrastructure wonders` 即可補全交通與公園圖層。
+uv run python -m pipeline build world infrastructure wonders` 即可補全交通、渡輪、管制站與公園圖層。
 maps.mail.ru 在 macOS 上可能需要把 `SSL_CERT_FILE` 指向系統根證書：
 `security find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain > roots.pem`。
 
@@ -144,7 +148,7 @@ docs/         DATA_CONTRACTS.md（每個數據文件的格式，管線與瀏覽�
 | 地形 | 地政總署 5 米數碼地形模型（DTM，EPSG:2326／HKPD），經 data.gov.hk | 陸地高程、山體暈渲（坡度×坡向） |
 | 海洋深度 | GEBCO 2026 全球 15 角秒地形（download.gebco.net 子集服務） | 水深分帶底色（0–10／10–20／20–50／50 米以上）、水深 |
 | 土地覆蓋 | MODIS MCD12Q1 v061 IGBP 2024（NASA GIBS WMS） | 地表類型與佔比 |
-| 鐵路／道路／河流／水塘／山峰／跑道／郊野公園邊界 | OpenStreetMap（Overpass API 提取） | 地塊改良、奇觀邊界、河流水塘 |
+| 鐵路／道路／河流／水塘／山峰／跑道／郊野公園邊界／渡輪航線／邊境管制站 | OpenStreetMap（Overpass API 提取） | 地塊改良、奇觀邊界、河流水塘、渡輪、管制站 |
 | 發電廠 | Global Energy Monitor GIPT（CC BY 4.0） | 資源層（發電廠） |
 | 鄰地（內地海岸） | Natural Earth 1:10m（標準版） | 境外霧化背景 |
 
@@ -179,10 +183,13 @@ docs/         DATA_CONTRACTS.md（每個數據文件的格式，管線與瀏覽�
 ## 第二階段設想
 
 - 分區層級的更細數據：TPU／選區（DCCA）邊界與普查數據（CSDI 門戶若開放 API）。
-- 古蹟與歷史建築（AMO 宣布 monuments／graded buildings）、紅樹林、魚類養殖區、海岸公園邊界。
-- 透鏡（lenses.json）：人口密度、就業密度、樓價／租金（差餉物業署）、交通流量。
-- 時間滑桿：2002–2025 人口序列（已在 pop_series）；GDP 序列（310-34102 已有 2000–2025）。
-- 渡輪航線、邊境管制站、行車隧道／橋樑圖層。
+- 古蹟與歷史建築（AMO 宣布 monuments／graded buildings）、紅樹林、魚類養殖區（CSDI 門戶）。
+- 透鏡：樓價／租金（差餉物業估價署）、交通流量（人口密度與就業密度已完成）。
+- 時間滑桿：加入更多序列，並把年份寫入 URL 以分享（人口與 GDP 已完成）。
+- 行車隧道／橋樑獨立圖層（現以道路／鐵路的「隧道／橋樑」虛線級呈現）。
 - 顧問儀表板（usaciv advisors）的中文版。
+
+已完成並移出本清單：人口密度／就業密度透鏡、2002–2025 人口與 2000–2025 GDP 時間滑桿、渡輪航線與
+八個陸路邊境管制站。
 
 歡迎分叉與實驗。

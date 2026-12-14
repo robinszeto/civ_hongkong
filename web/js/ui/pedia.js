@@ -159,7 +159,8 @@ export function initPedia(data) {
     improvements: ["地塊改良", () => {
       const inf = later("infrastructure");
       const rules = inf?.rules || {};
-      const names = { roads: "道路", rail: "鐵路", ports: "港口", airports: "機場" };
+      const names = { roads: "道路", rail: "鐵路", ports: "港口", airports: "機場",
+                    ferries: "渡輪航線", border_control: "邊境管制站" };
       const ruleRows = Object.entries(rules).map(([k, v]) => `<tr><td class="nm"><b>${esc(names[k] || k)}</b></td><td>${esc(v)}</td></tr>`).join("");
       const tierNames = (inf?.rail_tiers || []).map((t) => t.name).join("、");
       const classNames = (inf?.road_classes || []).map((c) => c.name).join("、");
@@ -203,7 +204,7 @@ export function initPedia(data) {
   const fileRow = (f) => `<tr><td><code>${esc(f.url)}</code></td><td class="muted" style="white-space:nowrap">${esc((f.retrieved || "").slice(0, 10))}<br>${((f.bytes || 0) / 1e6).toFixed(1)} MB</td></tr>`;
   const fileTable = (files) => `<table>${files.slice(0, FILES_SHOWN).map(fileRow).join("")}</table>${files.length > FILES_SHOWN
     ? `<details><summary class="muted">另有 ${files.length - FILES_SHOWN} 個文件</summary><table>${files.slice(FILES_SHOWN).map(fileRow).join("")}</table></details>` : ""}`;
-  // Phase 1 builds no lenses.json: no empty 透鏡 page then.
+  // No lenses.json (an older build): no empty 透鏡 page then. lenses.json is published by build/lenses.py.
   if (!hasLenses) delete pages.lenses;
   // Old English page names (links, other modules) still open the right page.
   const ALIAS = { "About this map": "about", Yields: "yields", States: "states", Terrain: "terrain", Lenses: "lenses", Resources: "resources", Sources: "wonders" };

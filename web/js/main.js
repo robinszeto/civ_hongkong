@@ -5,6 +5,7 @@ import { drawBanners, clearBannerCaches } from "./render/banners.js";
 import { renderTopbar } from "./ui/topbar.js";
 import { showCellTooltip, showCityTooltip, showHtmlTooltip, hideTooltip } from "./ui/tooltip.js";
 import { initLensDock, formatLensValue, lensValueAt } from "./ui/lenses.js";
+import { initTimeline } from "./ui/timeline.js";
 import { openCityPanel, closeCityPanel } from "./ui/cityPanel.js";
 import { openStatePanel } from "./ui/statePanel.js";
 import { installSheetSwipe } from "./ui/infoPanel.js";
@@ -54,8 +55,9 @@ const isMobile = () => matchMedia("(max-width: 700px)").matches;
 async function main() {
   const [world, cities, nation, lenses, sources, resources, statesData] = await Promise.all([
     loadJSON("world"), loadJSON("cities"), loadJSON("nation"),
-    // Phase 1 publishes no lenses.json (county-level lenses are out of scope), so it is not requested at all.
-    Promise.resolve(null), loadJSON("sources", true), loadJSON("resources", true), loadJSON("states", true),
+    // District lenses (population / employment density). Optional: without the file the dock and the
+    // 透鏡 page hide themselves (main.js still passes an empty lens file on).
+    loadJSON("lenses", true), loadJSON("sources", true), loadJSON("resources", true), loadJSON("states", true),
   ]);
   const lensFile = lenses && Array.isArray(lenses.lenses) ? lenses : { vintage: "", groups: [], lenses: [] };
   const w = prepareWorld(world, cities, { resources });
@@ -509,9 +511,51 @@ async function main() {
   // --- lens ------------------------------------------------------------------------------------------------------
   const dock = initLensDock({
     lenses: lensFile, sources: sources || [], w,
-    onPick: (lens) => setLens(lens),
+    onPick: (lens) => { setLens(lens); syncPopLens(activeYear); },
     onBand: (band) => setBand(band),
   });
+
+  // The time slider and the population-density lens share one series: moving the year rewrites the lens values.
+  // (Employment density stays on the 2025 Business Establishments figures: there is no yearly district series.)
+  let activeYear = nation.year;
+  const popLens = lensFile.lenses.find((l) => l.id === "pop_density");
+  const popLensBase = popLens
+    ? { name: popLens.name, description: popLens.description, values: popLens.values.slice() }
+    : null;
+  const densityValues = (year) => {
+    const by = new Map(cities.map((c) => {
+      const pop = c.pop_series?.[String(year)] ?? c.population;
+      return [c.id, c.area_km2 > 0 && pop != null ? Math.round(pop / c.area_km2) : null];
+    }));
+    const values = new Array(w.grid.size).fill(null);
+    for (let i = 0; i < values.length; i++) {
+      const o = w.raw.owner[i];
+      if (o < 0) continue;
+      const st = w.raw.states[o];
+      values[i] = by.get(st?.fips ?? st?.abbr) ?? null;
+    }
+    return values;
+  };
+  function syncPopLens(year) {
+    if (!popLens || !popLensBase) return;
+    const latest = year === nation.year;
+    popLens.name = latest ? popLensBase.name : `人口密度（${year} 年）`;
+    popLens.description = latest ? popLensBase.description
+      : `每區 ${year} 年中期人口估計除以區面積（平方公里），套用到該區全部陸地六邊形。`
+        + "人口出自政府統計處統計表 110-02001；面積同表。";
+    popLens.values = latest ? popLensBase.values.slice() : densityValues(year);
+    if (latest) delete popLens.vintage;
+    else popLens.vintage = `${year} 年中期人口估計`;
+    popLens._v = (popLens._v || 0) + 1; // invalidates the lens legend's histogram
+    if (state.lens?.id === popLens.id) {
+      applyLens(w, state.lens, state.band);
+      dock.render(state.lens, state.band);
+      rebuildMinimap();
+      cache.key = null;
+      requestDraw();
+      describeCanvas();
+    }
+  }
 
   let minimapQueued = false;
   const rebuildMinimap = () => {
@@ -1280,6 +1324,11 @@ async function main() {
 
   // --- go --------------------------------------------------------------------------------------------------------
   renderTopbar(nation);
+  const timeline = initTimeline({
+    nation, cities, app,
+    onChange: ({ year }) => { activeYear = year; syncPopLens(year); },
+  });
+  if (timeline) app.timeline = timeline;
   resize();
   setLens(null);
   dock.render(null, null);

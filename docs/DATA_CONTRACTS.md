@@ -8,9 +8,9 @@
 >   沒有南海諸島附圖、斷續線、島嶼標注（world.json 無 `inset`/`dash_line`/`islands` 鍵）。
 > * **Id**：分區＝官方一字母區議會分區代號（A–T，無 I/O；沿用 legacy 鍵名 `fips`/`state`/`cbsa`）；
 >   **沒有县級**（world.json 無 `county`/`counties`；站點 `county` 一律 null）。金額單位為**港元（HKD）**。
-> * **檔案**：world, cities, nation, states（即時加載）, resources, infrastructure, wonders, sources。
->   第一階段不發布 lenses.json / counties.json / citizens.json / districts.json / trade.json / military.json /
->   disasters.json，瀏覽器不請求它們。
+> * **檔案**：world, cities, nation, states（即時加載）, resources, infrastructure, wonders, sources, lenses。
+>   仍不發布 counties.json / citizens.json / districts.json / trade.json / military.json / disasters.json，
+>   瀏覽器不請求它們。
 
 管線（Python）与瀏覽器（web/js）在 `web/data/` 就這些檔案達成一致。改契約先改本文，再改兩邊。所有座標為
 **地圖公里**：等距圓柱投影，原點左上，y **向下**（見 `pipeline/core/geo.py`）。逐格陣列長度為
@@ -129,6 +129,10 @@
 **增長**（cities、states、`nation.nation`）：`growth = pop(2025) / pop(2020) − 1`，`growth_years = [2020, 2025]`
 （均為 110-02001 年中估计）。缺一年或 |增長| > 25% 時為 null。見 `build/growth.py`。
 
+**時間滑桿**（`web/js/ui/timeline.js`）：僅在前端寫入選填欄位 `city.drawPop`（該年人口）、`city.drawYear` 與
+`city.drawGrowth`（按年變化），旗標與城市懸停提示優先讀它們；`population`、`growth` 等統計年欄位不變。
+回到最新年份時刪除這些欄位，恢復 2020→2025 的官方增長。
+
 ## states.json
 
 18 區（`pipeline/build/states.py`，HK_PLAN §5.4），与 world.json `states` 同序（代號 A–T）。每區一行：
@@ -169,8 +173,10 @@
 ```
 
 `nation.gdp`＝310-34102 CUR（當期市場價格，港元）；`nation.gdp_by_industry`＝310-34101 基本價格增加值的
-第一／二／三次產業（港元；与 Total 核對，誤差 < 2%）。`nation.pop_series` 不存在（全港序列見 cities 的
-`pop_series` 与 110-02001 Total）。
+第一／二／三次產業（港元；与 Total 核對，誤差 < 2%）。`nation.nation.pop_series` 為全港年中人口序列
+（110-02001 Total，2002–2025，人）；`nation.nation.gdp_series` 為全港 GDP 序列（310-34102 CUR，2000–2025，
+港元）；`nation.nation.gdp_by_industry_series` 為三次產業的對應序列（310-34101，港元）。時間滑桿
+（`web/js/ui/timeline.js`）讀這三個序列；分區人口序列在 `cities.json` 的 `pop_series`。
 
 ## resources.json
 
@@ -216,10 +222,13 @@
 ```jsonc
 {
   "version": 1,
-  "vintage": {"roads": "OpenStreetMap contributors, Overpass extract …", "rail": "…", "ports": "…", "airports": "…"},
-  "sources": ["hk_osm"],
-  "rules": {"roads": "…", "rail": "…", "ports": "…", "airports": "…"},   // 繁中選取規則，UI 引用
-  "notes": {"airports": "AAHK 統計無開放檔案…", "ports": "吞吐量無官方匯總…"},
+  "vintage": {"roads": "OpenStreetMap contributors, Overpass extract …", "rail": "…", "ports": "…", "airports": "…",
+              "ferries": "…", "border_control": "…"},
+  "sources": ["hk_osm", "hk_td_roads"],
+  "rules": {"roads": "…", "rail": "…", "ports": "…", "airports": "…",
+            "ferries": "OSM route=ferry 航線…", "border_control": "八個陸路邊境管制站…"},   // 繁中選取規則，UI 引用
+  "notes": {"airports": "AAHK 統計無開放檔案…", "ports": "吞吐量無官方匯總…",
+            "ferries": "航線僅示意；沒有班次、票價或載客量…", "border_control": "位置取自 OSM 地物中心…"},
   "units": {"passengers": "人次", "cargo_t": "吨", "teu": "标准箱（TEU）", "movements": "架次"},
   "road_classes": [{"id": "motorway", "name": "高速公路"}, {"id": "trunk", "name": "主幹路"},
                    {"id": "tertiary", "name": "三級道路（含 link）"},
@@ -242,7 +251,11 @@
              "x": …, "y": …, "cell": 9830, "county": null, "cbsa": "S", "state": "S"}],
   "airports": [{"id": "HKG", "name": "香港國際機場", "name_en": "…", "city": null, "hub": "L",
                 "passengers": null, "passengers_prev": null, "cargo_t": null, "movements": null,
-                "year": null, "rank": 1, "x": …, "y": …, "cell": …, "county": null, "cbsa": "T", "state": "T"}]
+                "year": null, "rank": 1, "x": …, "y": …, "cell": …, "county": null, "cbsa": "T", "state": "T"}],
+  "ferries": [["中環—長洲 Central - Cheung Chau", [923, 771, 918, 766, …]]],  // [航線名, 折線座標（整數，coord_scale km）]
+  "border_control": [{"id": "lo_wu", "name": "羅湖管制站", "name_en": "Lo Wu Control Point",
+                      "x": …, "y": …, "cell": 2208, "county": null, "cbsa": "N", "state": "N",
+                      "osm_type": "way", "osm_id": 222611816}]  // 8 個陸路管制站，各一代表點
 }
 ```
 
@@ -258,6 +271,12 @@
   **道路級**：見 `road_classes`（OSM highway=motorway/trunk/primary/secondary/tertiary/tertiary_link；tertiary 為第五級，以 0.4 km 簡化、最細線寬、自中縮放（MINOR_MIN_RPX=12）才顯示）。
 * **機場**：HKIA 一座；旅客吞吐量 null（AAHK 無開放檔案，notes 說明）；`hub: "L"` 為編輯判断（公開事实）。
 * **港口**：OSM 暫無香港的 landuse=port 用地面，本版不顯示港口數置；吞吐量 null（notes 說明）。
+* **ferries**：OSM `route=ferry` 航線（Overpass 全框查詢），投影為地圖 km、0.1 km 簡化；跨境航線只保留香港範圍內
+  的一段。地圖以虛線航線繪製；`route=ferry` 但屬主題公園筏子的航線已排除。只表示航線位置，班次／票價／載客量為 null。
+* **border_control**：八個陸路邊境管制站（羅湖、落馬洲、落馬洲支線、文錦渡、沙頭角、深圳灣、香園圍、港珠澳大橋
+  香港口岸）。自 OSM `border_control=yes` 及名稱含「管制站」／「港珠澳大橋香港口岸」的地物，過濾巴士／小巴路線後，
+  每個管制站按關係＞路徑＞節點取一個代表點（地物中心）。深圳灣管制站港方口岸區在 18 區邊界外，因此其格為海格
+  （`state` 為 null）；地圖仍按座標繪製。
 
 ### wonders.json（即時加載）
 
@@ -317,12 +336,28 @@ sha256, bytes}], used_by}`。只列地图實際使用的 sources（builder REQUI
 API（静态層注冊、hover/click、地圖開關、URL hash、可選狀態与调试把手）与 chinaciv 相同，見
 `docs/DATA_CONTRACTS.md`（chinaciv 版）§「瀏覽器扩展 API」；hkciv 的差異：
 
-* 層 id：`rail`（三級）、`roads`（四級）、`hubs`、`wonders`（＋`protected` 暈线、`plates` 牌子）。
+* 層 id：`rail`（三級）、`roads`（四級）、`ferries`（渡輪航線）、`hubs`、`border`（邊境管制站）、
+  `wonders`（＋`protected` 暈线、`plates` 牌子）。
 * `MOTIF_BY_WORD`（ext/layers/model.js）按繁中名稱匹配奇觀母題（郊野公園→forest、海岸公園→coast、地質公園→canyon）。
 * URL：`#city=<分區代號>&view=city` 打開某區的城市界面；`#state=<分區代號或名稱>`。
 
 ## 透镜（Lenses）
 
-透镜机制（`ui/lenses.js`、`applyLens`）保留自 usaciv 但闲置：第一階段不發布 lenses.json，透鏡坞与
-「透鏡」百科頁隐藏。第二階段的透镜檔案沿用 usaciv 的 lenses.json 形状
-（`{vintage, groups, lenses: [{id, name, group, unit, format, ramp, domain, values: [per cell]}]}`）。
+`lenses.json`（由 `pipeline/build/lenses.py` 產生，`REQUIRES = ["_world", "cities.json"]`）沿用 usaciv 的形状：
+
+```jsonc
+{
+  "vintage": "政府統計處 2025 年中期人口估計及業務機構統計（2025 年月度年平均）",
+  "groups": [{"id": "population", "name": "人口"}, {"id": "economy", "name": "經濟"}],
+  "lenses": [{
+    "id": "pop_density", "name": "人口密度", "group": "population", "emoji": "👥",
+    "unit": "人/km²", "format": "int", "scale": "log", "ramp": ["#f5eed9", …, "#5a2024"],
+    "domain": [1000, 100000], "values": [null, 59371, …, null],  // 逐格：陸地格＝所屬分區值，水／境外＝null
+    "description": "…", "source": "hk_censd_pop"
+  }]
+}
+```
+
+* 目前兩個透鏡：`pop_density`（人口 ÷ 區面積）與 `emp_density`（從業人數 ÷ 區面積），均為 2025 年、對數色階。
+* `values` 長度＝world 格數；同一分區的全部陸地格取同一值；`null` 表示無值（非 0）。
+* 樓價／租金（差餉物業估價署）與交通流量沒有開放的區級數據，本版不造假；透鏡坞與「透鏡」百科頁現在會顯示。

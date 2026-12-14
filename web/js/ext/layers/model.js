@@ -80,6 +80,10 @@ export const SITE_RULES = {
     minRpx: (tier) => [5.5, 8, 12, 20, 20][tier],
     size: (tier, Rpx) => clamp(Rpx * [1.0, 0.86, 0.72, 0.62, 0.62][tier], 12, [62, 54, 46, 40, 40][tier]),
   },
+  border: {
+    minRpx: () => 3,
+    size: (_rank, Rpx) => clamp(Rpx * 0.82, 11, 34),
+  },
   fort: {
     minRpx: (f) => (f.tier === "major" ? 8 : f.tier === "base" ? 22 : 40),
     size: (tier, Rpx) => clamp(Rpx * (tier === "major" ? 1.0 : tier === "base" ? 0.8 : 0.62), 12, tier === "major" ? 66 : 52),
@@ -93,7 +97,7 @@ export const SITE_RULES = {
 export function createModel(w) {
   const m = {
     w, version: 0, data: {},
-    net: null, ports: [], airports: [], installations: [], ranges: [], parks: [], wonders: [], routes: [],
+    net: null, ports: [], airports: [], installations: [], ranges: [], parks: [], wonders: [], routes: [], borders: [],
     rangeById: new Map(),
     _vis: new Map(),
   };
@@ -109,6 +113,10 @@ export function createModel(w) {
         const tier = airportTier(a);
         return { kind: "airport", data: a, cell: a.cell, tier, prio: 400 + tier * 1000 + k, minRpx: SITE_RULES.airport.minRpx(tier), pref: towards(w, a, 30) };
       });
+      m.borders = (data?.border_control || []).filter(okCell(w)).map((b, k) => ({
+        kind: "border", data: b, cell: b.cell, prio: 350 + k, minRpx: SITE_RULES.border.minRpx(),
+        pref: towards(w, b, 90),
+      }));
     } else if (name === "wonders") {
       m.wonders = (data?.wonders || []).filter(okCell(w)).map((x, k) => ({
         kind: "wonder", data: x, cell: x.cell, wkind: x.kind, prio: (x.rank || 99) * 4 + k * 0.01, minRpx: SITE_RULES.wonder.minRpx(),
@@ -213,7 +221,7 @@ function chooseCell(m, it, blocked, load) {
 function place(m) {
   const { grid } = m.w;
   const R = grid.R;
-  const all = [...m.wonders, ...m.installations, ...m.ports, ...m.airports].sort((a, b) => a.prio - b.prio);
+  const all = [...m.borders, ...m.wonders, ...m.installations, ...m.ports, ...m.airports].sort((a, b) => a.prio - b.prio);
   const res = m.w.resources?.byCell;
   const blocked = blockedCells(m.w);
   const load = new Map(); // drawCell → sites so far
@@ -257,6 +265,7 @@ export function siteSize(it, Rpx) {
   const k = Rpx >= 16 ? it.k ?? 1 : 1; // zoomed out only one site per hex shows anyway
   if (it.kind === "port") return k * SITE_RULES.port.size(it.tier, Rpx);
   if (it.kind === "airport") return k * SITE_RULES.airport.size(it.tier, Rpx);
+  if (it.kind === "border") return k * SITE_RULES.border.size(it.data?.rank, Rpx);
   if (it.kind === "fort") return k * SITE_RULES.fort.size(it.tier, Rpx);
   return k * SITE_RULES.wonder.size(it.data.rank || 99, Rpx);
 }

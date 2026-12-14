@@ -11,7 +11,9 @@
 // Exports
 //   prepareNetwork(w, infra) → net                     once per data load
 //   drawRoads(ctx, net, vp, o) / drawRail(ctx, net, vp, o)   world transform (km), o = the static-layer options
-//   ROAD_MIN_RPX, MAJOR_MIN_RPX, RAIL2_MIN_RPX           zoom thresholds (hex radius in css px)
+//   drawFerries(ctx, net, vp, o)                       dashed sea routes (route=ferry) in the same net
+//   drawBorderPost(ctx, x, y, size)                    one cross-boundary control point (world units)
+//   ROAD_MIN_RPX, MAJOR_MIN_RPX, RAIL2_MIN_RPX, FERRY_MIN_RPX   zoom thresholds (hex radius in css px)
 //   portTier(port), drawPort(ctx, x, y, sizeKm, opts), drawAirport(ctx, x, y, sizeKm, opts)   (any transform)
 //   prepareRoutes(w, trade) → routes; drawTradeRoutes(ctx, routes, vp, o); hitRoute(routes, x, y, Rpx, s)
 //   MODE_STYLE                                          per FAF mode: colour, dash, marker kind, label
@@ -56,6 +58,7 @@ export const RAIL_MIN_RPX = HSR_MIN_RPX; // the rail layer's own threshold (HSR 
 export const MAJOR_MIN_RPX = 18; // major highways and secondary rail once hexes are big enough to read them
 export const MINOR_MIN_RPX = 12; // the fifth road class (tertiary / local web): mid zoom in, thinnest
 export const RAIL2_MIN_RPX = 18;
+export const FERRY_MIN_RPX = 4;
 const DETAIL_RPX = 30; // cobbles, centre dashes, sleepers
 
 // --- network geometry ----------------------------------------------------------------------------------------------
@@ -148,6 +151,20 @@ function piecesFromPolylines(w, lines, scale) {
   return [...tiles.values()];
 }
 
+/** One Path2D for every ferry route ([name, [x0, y0, …]] in coord_scale map km). The frame is small, so a
+ *  single path with no tile buckets is cheaper than the road/rail tile machinery. */
+function ferryPathFromPolylines(lines, scale) {
+  const p = new Path2D();
+  const k = scale || 1;
+  for (const entry of lines || []) {
+    const line = Array.isArray(entry?.[1]) ? entry[1] : entry;
+    if (!Array.isArray(line) || line.length < 4) continue;
+    p.moveTo(line[0] * k, line[1] * k);
+    for (let q = 2; q < line.length; q += 2) p.lineTo(line[q] * k, line[q + 1] * k);
+  }
+  return p;
+}
+
 /**
  * infrastructure.json → {roads: tiles, rail: tiles, hsr: tiles | null, counts}.
  * v2 files store polylines ([cls, name, [x0, y0, …]], map km): each line becomes one Path2D piece, so the
@@ -162,12 +179,13 @@ export function prepareNetwork(w, infra) {
   const rail0 = Array.isArray(infra?.rail) ? infra.rail : [];
   const tierIds = Array.isArray(infra?.rail_tiers) ? infra.rail_tiers.map((t) => t?.id) : [];
   const roadIds = Array.isArray(infra?.road_classes) ? infra.road_classes.map((t) => t?.id) : [];
+  const scale = Number.isFinite(infra?.coord_scale) && infra.coord_scale > 0 ? infra.coord_scale : 1;
+  const ferries = ferryPathFromPolylines(infra?.ferries || [], scale);
   const crossTier = tierIds.indexOf("crossing");
   const crossRoad = roadIds.indexOf("crossing");
   const tertiaryIdx = roadIds.indexOf("tertiary");
   if (roads0.length && Array.isArray(roads0[0][2])) {
     // v2: polylines [cls, name, line], coords as integers in `coord_scale` map km
-    const scale = Number.isFinite(infra?.coord_scale) && infra.coord_scale > 0 ? infra.coord_scale : 1;
     // draw classes: 0 interstate, 1 major, 2 crossing (dashed), 3 minor (fifth class, mid zoom in)
     const roads = roads0.map(([c, name, line]) => [
       crossRoad >= 0 && c === crossRoad ? 2 : tertiaryIdx >= 0 && c === tertiaryIdx ? 3 : c <= 1 ? 0 : 1, name, line]);
@@ -189,6 +207,7 @@ export function prepareNetwork(w, infra) {
       railColors,
       hsr: null,
       stations: Array.isArray(infra?.stations) ? infra.stations : null,
+      ferries,
       counts: { roads: roads.length, rail: rail.length, hsr: 0 },
     };
   }
@@ -218,6 +237,7 @@ export function prepareNetwork(w, infra) {
     rail: buildPieces(w, rail, [1, 0, 2], railOff),
     hsr: hsr.length ? buildPieces(w, hsr.map((l) => [l[0], l[1], 0]), [0], hsrOff) : null,
     roadLinks,
+    ferries,
     counts: { roads: roads.length, rail: rail.length, hsr: hsr.length },
   };
 }
@@ -317,10 +337,30 @@ export function drawRoads(ctx, net, vp, o) {
   ctx.globalAlpha = a0;
 }
 
+/** Ferry routes: a dashed pale-cyan sea lane with a dark edge, so the harbour and island services read as a
+ *  separate network from the paved roads. Static, like everything in this file. */
+export function drawFerries(ctx, net, vp, o) {
+  if (!net?.ferries || o.Rpx < FERRY_MIN_RPX) return;
+  const s = vp.s;
+  const wpx = clamp(o.Rpx * 0.055, 1.0, 3.2);
+  const dash = wpx * 2.1 / s, gap = wpx * 1.5 / s;
+  ctx.save();
+  ctx.lineCap = "butt";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "rgba(12,32,42,.55)";
+  ctx.lineWidth = (wpx + 1.6) / s;
+  ctx.setLineDash([dash, gap]);
+  ctx.lineDashOffset = 0;
+  ctx.stroke(net.ferries);
+  ctx.strokeStyle = "#a8e0ea";
+  ctx.lineWidth = wpx / s;
+  ctx.stroke(net.ferries);
+  ctx.restore();
+}
+
 /** Railroads: a ballast bed, sleepers (near), a steel line with a bright edge; named MTR / light-rail lines
  *  carry their line colour as the core. Secondary lines thinner, nearer. High-speed rail (net.hsr) goes on
- *  top in its own style: see drawHsr. Station dots (net.stations) ride on top of everything. */
-export function drawRail(ctx, net, vp, o) {
+ *  top in its own style: see drawHsr. Station dots (net.stations) ride on top of everything. */export function drawRail(ctx, net, vp, o) {
   if (!net) return;
   if (o.Rpx >= ROAD_MIN_RPX) drawConventionalRail(ctx, net, vp, o);
   if (net.hsr) drawHsr(ctx, net, vp, o);
@@ -553,6 +593,61 @@ export function portTier(p) {
 export function drawPort(ctx, x, y, size, { tier = 1, type = "coastal" } = {}) {
   const river = type === "inland" || type === "great_lakes";
   stamp(ctx, `imp:port:${tier}:${river ? "r" : "c"}`, x, y, size, BOX, (g, upx) => paintPort(g, upx, tier, river));
+}
+
+/** A cross-boundary control point: a small guard booth with a barrier arm and a flag. size = glyph width
+ *  (user units); drawn upright like the port and airport glyphs. */
+export function drawBorderPost(ctx, x, y, size) {
+  stamp(ctx, "imp:border", x, y, size, BOX, paintBorderPost);
+}
+
+function paintBorderPost(g, upx) {
+  shadow(g, 0.92, 0.8, 0.18, 0.3);
+  // concrete apron
+  g.fillStyle = "#70756d";
+  g.beginPath();
+  g.rect(-0.98, 0.38, 1.96, 0.5);
+  g.fill();
+  inkStroke(g, upx, 0.9);
+  // guard booth
+  g.fillStyle = "#d8caa6";
+  g.beginPath();
+  g.rect(-0.62, -0.55, 1.24, 1.0);
+  g.fill();
+  inkStroke(g, upx, 1.0);
+  // red roof
+  g.fillStyle = "#8a3026";
+  g.beginPath();
+  g.moveTo(-0.82, -0.5); g.lineTo(0.82, -0.5); g.lineTo(0.62, -0.86); g.lineTo(-0.62, -0.86); g.closePath();
+  g.fill();
+  inkStroke(g, upx, 1.0);
+  // window
+  g.fillStyle = "#3b5662";
+  g.beginPath();
+  g.rect(-0.34, -0.32, 0.68, 0.3);
+  g.fill();
+  // barrier arm
+  g.strokeStyle = "#efe6cf";
+  g.lineWidth = 0.12;
+  g.beginPath();
+  g.moveTo(0.62, 0.12); g.lineTo(1.26, -0.16);
+  g.stroke();
+  g.strokeStyle = "#b23a2c";
+  g.lineWidth = 0.12;
+  g.beginPath();
+  g.moveTo(0.78, 0.06); g.lineTo(0.9, 0.008);
+  g.moveTo(1.02, -0.045); g.lineTo(1.14, -0.098);
+  g.stroke();
+  // flag
+  g.strokeStyle = "#3a2c1c";
+  g.lineWidth = 0.06;
+  g.beginPath();
+  g.moveTo(0.74, -0.55); g.lineTo(0.74, -1.12);
+  g.stroke();
+  g.fillStyle = "#c9332a";
+  g.beginPath();
+  g.moveTo(0.74, -1.1); g.lineTo(1.08, -0.98); g.lineTo(0.74, -0.84); g.closePath();
+  g.fill();
 }
 
 function paintPort(g, upx, tier, river) {

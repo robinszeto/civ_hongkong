@@ -16,6 +16,13 @@ tiling:
   3. relations: natural=water (water=reservoir|lake) and landuse=port over the whole frame — HK's large
               reservoirs and container terminals are mapped as multipolygon relations, which the
               quadrant way queries miss.
+  4. whole-frame: ways tagged route=ferry — the cross-harbour, outlying-island and cross-boundary ferry
+              routes. These run over water, so they are clipped to the frame rather than to the district
+              land boundary (see below).
+     whole-frame: nwr tagged border_control=yes plus names containing 管制站 / 港珠澳大橋香港口岸 — the
+              eight cross-boundary control points. The public query returns many fragments of each
+              compound (car kiosks, shops, bus stops); the process step keeps one representative point
+              per control point from a curated roster (BORDER_POINTS).
 
 Mirrors are tried in order (maps.mail.ru, overpass.osm.ch, overpass.private.coffee, overpass.kumi.systems);
 overpass-api.de bans this network. Note: maps.mail.ru uses a HARICA TLS root that some Python CA bundles
@@ -85,6 +92,7 @@ ROUNDS = 8  # passes over all mirrors; the public instances are flaky (mail.ru 5
 SLEEPS = (30, 60, 120, 240, 480, 600, 600)  # seconds between passes
 
 TOLERANCE_KM = 0.2
+FERRY_TOLERANCE_KM = 0.1  # ferry routes are short curves between piers: keep more of their bend
 DIGITS = 5
 LAKE_MIN_KM2 = 0.2
 # Road classes fetched: the four main ones plus tertiary / tertiary_link (the fifth road class on the map).
@@ -105,6 +113,30 @@ RAIL_BAD_USAGE = {"test", "industrial", "military", "tourism", "freight"}
 TAGS = ("highway", "railway", "name", "name:en", "ref", "usage", "water", "waterway",
         "natural", "aeroway", "landuse", "operator", "wikidata", "disused", "abandoned",
         "protect_class", "boundary")
+# Themes-park rafts are tagged route=ferry in OSM but are rides, not ferry services.
+FERRY_BAD_NAME = re.compile(r"raft|tarzan|treehouse", re.I)
+# The eight cross-boundary control points on the Hong Kong side (id, 繁中名, English name and the name
+# fragments that identify their OSM elements). The Overpass answer also carries mainland checkpoints and
+# dozens of fragments of each HK compound; only these canonical names are kept.
+BORDER_POINTS = [
+    ("lo_wu", "羅湖管制站", "Lo Wu Control Point",
+     ("羅湖管制站", "Lo Wu Control Point")),
+    ("lok_ma_chau_spur", "落馬洲支線管制站", "Lok Ma Chau Spur Line Control Point",
+     ("落馬洲支線管制站", "Lok Ma Chau Spur Line Control Point")),
+    ("lok_ma_chau", "落馬洲管制站", "Lok Ma Chau Control Point",
+     ("落馬洲管制站", "Lok Ma Chau Control Point")),
+    ("man_kam_to", "文錦渡管制站", "Man Kam To Control Point",
+     ("文錦渡管制站", "Man Kam To Control Point")),
+    ("sha_tau_kok", "沙頭角管制站", "Sha Tau Kok Control Point",
+     ("沙頭角管制站", "Sha Tau Kok Control Point")),
+    ("shenzhen_bay", "深圳灣管制站", "Shenzhen Bay Control Point",
+     ("深圳灣管制站", "Shenzhen Bay Control Point")),
+    ("heung_yuen_wai", "香園圍邊境管制站", "Heung Yuen Wai Boundary Control Point",
+     ("香園圍邊境管制站", "Heung Yuen Wai Boundary Control Point")),
+    ("hzmb", "港珠澳大橋香港口岸", "HZMB Hong Kong Port",
+     ("港珠澳大橋香港口岸", "Hong Kong-Zhuhai-Macao Bridge Hong Kong Port")),
+]
+
 # degrees → km at HK latitude (equirectangular factors; refined per point where it matters)
 KM_PER_DEG_LAT = 110.574
 KM_PER_DEG_LON = 111.195
@@ -117,6 +149,18 @@ def overpass_query(bbox: tuple[float, float, float, float], kind: str) -> str:
     if kind == "parks":
         return (f"[out:json][timeout:240];(relation[\"boundary\"=\"national_park\"]{b};);"
                 f"out geom;")
+    if kind == "ferries":
+        # Ferry routes are ways (route=ferry) over water. `out geom` gives the route geometry directly.
+        return (f"[out:json][timeout:120];(way[\"route\"=\"ferry\"]{b};);"
+                f"out geom;")
+    if kind == "border":
+        # Control-point compounds: the HK side is tagged border_control=yes, and the remaining points are
+        # named 管制站 (or the HZMB port). `out center` is enough: one representative point per site.
+        return (f"[out:json][timeout:120];("
+                f"nwr[\"border_control\"=\"yes\"]{b};"
+                f"nwr[\"name\"~\"管制站\"]{b};"
+                f"nwr[\"name\"~\"港珠澳大橋香港口岸\"]{b};);"
+                f"out tags center;")
     if kind == "rels":
         # Whole-box relations query: large reservoirs/lakes and port areas are often multipolygon
         # relations, which the per-quadrant way queries miss. Plain `out geom` keeps member geometry
@@ -170,6 +214,9 @@ def chunks() -> list[tuple[str, tuple, str]]:
     # one whole-frame chunk of station / halt nodes (a few hundred): fetched last and optional, so a flaky
     # mirror can never take the rail lines down with it
     out.append(("overpass/stations.json", BBOX, "stations"))
+    # ferry routes and the cross-boundary control points: one small whole-frame query each
+    out.append(("overpass/ferries.json", BBOX, "ferries"))
+    out.append(("overpass/border.json", BBOX, "border"))
     return out
 
 
@@ -365,12 +412,14 @@ class HkOsm(Source):
         license="© OpenStreetMap contributors，開放數據庫許可協議 ODbL 1.0",
         description="通過 Overpass API 提取 OpenStreetMap 中香港的鐵路（重型鐵路 railway=rail|subway／輕鐵／電車三級）、道路"
         "（motorway／trunk／primary／secondary／tertiary／tertiary_link）、河流、水塘與湖泊（含 multipolygon 關係形）、機場跑道、"
-        "港口用地，以及 boundary=national_park 的郊野公園、特別地區、海岸公園、世界地質公園與限制地區"
-        "（OSM 附漁農自然護理署／郊野公園及海岸公園管理局的運營者標注與 Wikidata 編號）。所有線形裁剪到 18 個區議會"
-        "分區邊界（跨境線形如東鐵落馬洲支線止於邊境），平行重複線由地圖建構器自然合併，"
-        "Douglas–Peucker 0.2 km 簡化（地圖以折線原形繪製道路與鐵路）。僅作地圖示意，"
-        "里程為概括後的近似值，不是官方統計。",
-        used_for=["鐵路（heavy rail／輕鐵／電車）", "道路", "河流", "水塘與湖泊", "跑道", "港口用地", "郊野公園等奇觀的數置"],
+        "港口用地、route=ferry 渡輪航線，以及 boundary=national_park 的郊野公園、特別地區、海岸公園、世界地質公園與限制地區"
+        "（OSM 附漁農自然護理署／郊野公園及海岸公園管理局的運營者標注與 Wikidata 編號）。另以 border_control=yes／名稱含"
+        "「管制站」的地物整理出八個陸路邊境管制站（羅湖、落馬洲、落馬洲支線、文錦渡、沙頭角、深圳灣、香園圍、港珠澳大橋香港口岸）。"
+        "所有陸上線形裁剪到 18 個區議會分區邊界（跨境線形如東鐵落馬洲支線止於邊境），渡輪航線則裁剪到香港範圍；"
+        "平行重複線由地圖建構器自然合併，Douglas–Peucker 0.2 km 簡化（地圖以折線原形繪製道路與鐵路；渡輪 0.1 km）。"
+        "僅作地圖示意，里程為概括後的近似值，不是官方統計。",
+        used_for=["鐵路（heavy rail／輕鐵／電車）", "道路", "河流", "水塘與湖泊", "跑道", "港口用地",
+                  "渡輪航線", "邊境管制站", "郊野公園等奇觀的數置"],
     )
 
     # --- fetch ---------------------------------------------------------------------------------
@@ -438,13 +487,13 @@ class HkOsm(Source):
     def fetch(self, force: bool = False) -> None:
         self.download(HAD_URL, HAD_FILE, force=force)
         for rel, bb, kind in chunks():
-            if kind == "stations":
-                # optional: a few hundred nodes; if every mirror is down the map loses its station dots,
-                # not its rail lines — so a failure here warns and moves on
+            if kind in ("stations", "ferries", "border"):
+                # optional: a few hundred nodes / a small whole-frame answer; if every mirror is down the
+                # map loses its station dots, ferry routes or control points, not its rail and road lines
                 try:
                     self._query(rel, bb, kind, force, rounds=3)
                 except RuntimeError as exc:
-                    print(f"    ! stations chunk skipped (Overpass mirrors unavailable): {exc}")
+                    print(f"    ! {kind} chunk skipped (Overpass mirrors unavailable): {exc}")
                 continue
             self._query(rel, bb, kind, force)
 
@@ -496,6 +545,21 @@ class HkOsm(Source):
             runs, cur = [], []
             for lon, lat, *_ in coords:
                 if inside(lon, lat):
+                    cur.append((lon, lat))
+                else:
+                    if len(cur) >= 2:
+                        runs.append(cur)
+                    cur = []
+            if len(cur) >= 2:
+                runs.append(cur)
+            return runs
+
+        def clip_frame(coords):
+            """Keep runs of consecutive points inside the query frame (ferry routes run over water, so the
+            district land mask would erase them). A cross-boundary route keeps its HK-side run."""
+            runs, cur = [], []
+            for lon, lat in coords:
+                if BBOX[0] - 0.02 <= lat <= BBOX[2] + 0.02 and BBOX[1] - 0.02 <= lon <= BBOX[3] + 0.02:
                     cur.append((lon, lat))
                 else:
                     if len(cur) >= 2:
@@ -570,6 +634,83 @@ class HkOsm(Source):
                 s["roster"] = True
                 n_roster += 1
         print(f"    {n_roster} roster stations flagged")
+        # --- ferry routes (whole-frame chunk; may be absent in an older cache) -----------------------
+        ferries: list[dict] = []
+        ferry_file = self.raw_dir / "overpass" / "ferries.json"
+        if ferry_file.exists():
+            try:
+                for e in self._read(ferry_file).get("elements") or []:
+                    t = e.get("tags") or {}
+                    if t.get("route") != "ferry":
+                        continue
+                    name, name_en = t.get("name"), t.get("name:en")
+                    label = name or name_en
+                    if not label or FERRY_BAD_NAME.search(label):
+                        continue
+                    geom = e.get("geometry") or []
+                    coords = [(float(g["lon"]), float(g["lat"])) for g in geom
+                              if g.get("lon") is not None and g.get("lat") is not None]
+                    # Mainland–mainland routes (Zhuhai, Macau, Shenzhen) cross the query frame but touch no
+                    # HK district land: keep HK services and cross-boundary routes that call at an HK pier.
+                    if not any(inside(lon, lat) for lon, lat in coords):
+                        continue
+                    for run in clip_frame(coords):
+                        simplified = _dp(run, FERRY_TOLERANCE_KM)
+                        if len(simplified) >= 2:
+                            ferries.append({"name": name, "name_en": name_en, "line": simplified})
+            except (ValueError, OSError, EOFError) as exc:
+                print(f"    ! ferry chunk unreadable, no ferry routes: {exc}")
+        else:
+            print("    ! no ferry chunk cached (run: uv run python -m pipeline fetch hk_osm)")
+
+        # --- border control points (whole-frame chunk; may be absent in an older cache) ---------------
+        border_best: dict[str, tuple] = {}
+        border_file = self.raw_dir / "overpass" / "border.json"
+        if border_file.exists():
+            try:
+                for e in self._read(border_file).get("elements") or []:
+                    t = e.get("tags") or {}
+                    name = (t.get("name") or t.get("name:en") or "").strip()
+                    if not name:
+                        continue
+                    # the name query also answers bus/minibus routes that *mention* a control point in their
+                    # itinerary, and bus stops; only the control-point compounds themselves are wanted
+                    if t.get("route") or t.get("highway") or t.get("public_transport") or t.get("railway"):
+                        continue
+                    hit = next(((pid, zh, en) for pid, zh, en, tokens in BORDER_POINTS
+                                if any(tok in name for tok in tokens)), None)
+                    if hit is None:
+                        continue
+                    c = e.get("center") or {}
+                    lon = c.get("lon", e.get("lon"))
+                    lat = c.get("lat", e.get("lat"))
+                    if lon is None or lat is None:
+                        continue
+                    # prefer a relation (the compound) to a way to a node, then an exact title, then a
+                    # site actually tagged border_control=yes, then the shortest (least qualified) name
+                    rank = ({"relation": 0, "way": 1, "node": 2}.get(e.get("type"), 3),
+                            0 if name.startswith(hit[1]) or name.startswith(hit[2]) else 1,
+                            0 if t.get("border_control") == "yes" else 1,
+                            len(name))
+                    prev = border_best.get(hit[0])
+                    if prev is None or rank < prev[0]:
+                        border_best[hit[0]] = (rank, {
+                            "id": hit[0], "name": hit[1], "name_en": hit[2],
+                            "lon": round(float(lon), 5), "lat": round(float(lat), 5),
+                            "osm_type": e.get("type"), "osm_id": e.get("id"),
+                        })
+            except (ValueError, OSError, EOFError) as exc:
+                print(f"    ! border chunk unreadable, no control points: {exc}")
+        else:
+            print("    ! no border chunk cached (run: uv run python -m pipeline fetch hk_osm)")
+        border_control = [v[1] for v in sorted(border_best.values(), key=lambda v: v[1]["id"])]
+        missing = [zh for pid, zh, en, tokens in BORDER_POINTS if pid not in border_best]
+        if border_best:
+            print(f"    {len(border_control)} border control points: "
+                  + "、".join(b["name"] for b in border_control))
+        if missing:
+            print(f"    ! border control points not found in OSM snapshot: {'、'.join(missing)}")
+
         n_ways = 0
         for e in ways_d.get("elements", []):
             t = e.get("tags") or {}
@@ -732,7 +873,8 @@ class HkOsm(Source):
                                         for t in sorted(rail_out)))
         print("    roads: " + ", ".join(f"{hw} {stats.get(hw, {}).get('lines', 0)}" for hw in sorted(roads_out)))
         print(f"    rivers {len(rivers)}, lakes {len(lakes)}, runways {len(runways)}, "
-              f"ports {len(ports)}, parks {len(parks)}, stations {len(stations)}")
+              f"ports {len(ports)}, parks {len(parks)}, stations {len(stations)}, "
+              f"ferries {len(ferries)}, border {len(border_control)}")
         return {
             "vintage": f"OpenStreetMap contributors, Overpass extract {(osm_base or '?')[:7]}",
             "_files": [HAD_FILE] + [f"overpass/{p.name}" for p in sorted((self.raw_dir / "overpass").glob("*.json"))],
@@ -748,5 +890,7 @@ class HkOsm(Source):
             "runways": runways,
             "ports": ports,
             "parks": parks,
+            "ferries": ferries,
+            "border_control": border_control,
             "stats": stats,
         }

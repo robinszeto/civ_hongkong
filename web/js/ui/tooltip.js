@@ -11,7 +11,13 @@ export function showCellTooltip(mx, my, w, i, lens, showResources = true) {
   const raw = w.raw;
   const lines = [];
   const city = w.cityByCell.get(i);
-  if (city) lines.push(`<b>${esc(city.name)}</b>${city.population != null ? ` <span class="muted">· 人口 ${popShort(city.population)}</span>` : city.pop_census_2021 != null ? ` <span class="muted">· 2021 年人口普查 ${popShort(city.pop_census_2021)}</span>` : ""}`);
+  if (city) {
+    const pop = city.drawPop ?? city.population;
+    const yr = city.drawYear;
+    lines.push(`<b>${esc(city.name)}</b>${pop != null
+      ? ` <span class="muted">· 人口 ${popShort(pop)}${yr ? `（${yr} 年）` : ""}</span>`
+      : city.pop_census_2021 != null ? ` <span class="muted">· 2021 年人口普查 ${popShort(city.pop_census_2021)}</span>` : ""}`);
+  }
 
   const wt = w.water[i];
   if (wt) {

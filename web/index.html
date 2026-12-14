@@ -56,6 +56,22 @@
 
   <canvas id="map" role="img" aria-label="香港六邊形地圖"></canvas>
 
+  <section id="timeline" class="panel timeline" aria-label="時間滑桿">
+    <button id="tl-toggle" class="tl-toggle" type="button" aria-expanded="true" aria-controls="tl-body">
+      <span class="tl-ico" aria-hidden="true">⏳</span>
+      <span class="tl-title">時間滑桿</span>
+      <b id="tl-year">2025</b>
+      <span class="tl-caret" aria-hidden="true">▾</span>
+    </button>
+    <div id="tl-body" class="tl-body">
+      <input id="tl-range" type="range" min="2002" max="2025" step="1" value="2025" aria-label="年份（2002 至 2025）">
+      <div class="tl-axis" aria-hidden="true"><span>2002</span><span>2025</span></div>
+      <div class="tl-read"><span>人口 <b id="tl-pop">–</b></span><span>GDP <b id="tl-gdp">–</b></span></div>
+      <div class="tl-note">旗標顯示該年分區人口；分區 GDP 官方不發布。</div>
+      <button id="tl-reset" class="tl-reset" type="button" hidden>回到最新</button>
+    </div>
+  </section>
+
   <div id="tooltip" class="tooltip" hidden></div>
   <aside id="city-panel" class="panel" hidden role="region" aria-label="詳情"></aside>
 

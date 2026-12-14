@@ -62,6 +62,12 @@ export const tips = {
       "機場管理局的官方統計沒有開放檔案下載，本圖不顯示旅客吞吐量（見百科；詳見 AAHK 年報）。"));
     return lines.join("<br>");
   },
+  border(b, m) {
+    const where = provinceName(m, b.state);
+    const lines = [`<b>${esc(b.name || b.name_en || "管制站")}</b> ${muted(esc(["邊境管制站", where].filter(Boolean).join(" · ")))}`];
+    lines.push(muted("位置取自 OpenStreetMap 的管制站地物中心；政府沒有分管制站的開放出入境人次序列，因此不顯示數字。"));
+    return lines.join("<br>");
+  },
   wonder(x, m) {
     const k = WONDER_KIND_NAME[x.kind] || WONDER_KINDS[x.kind]?.name || "奇觀";
     const rule = m.data.wonders?.rules?.find((r) => r.id === x.rule);

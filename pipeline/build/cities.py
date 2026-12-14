@@ -183,11 +183,17 @@ def build() -> None:
         "population": tot.get("pop"),
         "population_year": tot.get("pop_year"),
         "pop_census_2021": cen["total"]["indicators"].get("t_pop"),
+        "pop_series": {k: v for k, v in (tot.get("pop_series") or {}).items()},
         "employed": bess["total"].get("engaged"),
         "yields": yields.yields_of(bases, tot_jobs),
         "jobs": tot_jobs,
         "gdp": gdp_mkt * 1e6 if isinstance(gdp_mkt, (int, float)) else None,
         "gdp_year": year if gdp_mkt is not None else None,
+        "gdp_series": {k: v * 1e6 for k, v in (gdp.get("market_prices_m") or {}).items()},
+        "gdp_by_industry_series": {
+            key: {k: v * 1e6 for k, v in (series or {}).items()}
+            for key, series in (gdp.get("by_activity_series_m") or {}).items()
+        },
         "currency": CURRENCY,
         "gdp_by_industry": {"primary": act["primary"] * 1e6, "secondary": act["secondary"] * 1e6,
                             "tertiary": act["tertiary"] * 1e6},
@@ -247,4 +253,15 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
             out.append(("PASS", f"nation GDP HK${g/1e12:.2f} trillion ({nat.get('year')})"))
         if nat.get("currency") != CURRENCY:
             out.append(("FAIL", "nation.json currency must be HKD"))
+        natrec = nat.get("nation") or {}
+        ps = natrec.get("pop_series") or {}
+        gs = natrec.get("gdp_series") or {}
+        if len(ps) < 20 or len(gs) < 20:
+            out.append(("WARN", f"nation series short: {len(ps)} population years, {len(gs)} GDP years"))
+        else:
+            out.append(("PASS", f"nation series: population {min(ps)}–{max(ps)}, GDP {min(gs)}–{max(gs)}"))
+        if ps and ps.get(str(nat.get("year"))) != natrec.get("population"):
+            out.append(("WARN", "nation.pop_series does not agree with nation.population at the stats year"))
+        if gs and gs.get(str(nat.get("year"))) != natrec.get("gdp"):
+            out.append(("WARN", "nation.gdp_series does not agree with nation.gdp at the stats year"))
     return out

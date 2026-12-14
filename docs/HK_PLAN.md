@@ -10,10 +10,10 @@
   並可在應用內的「百科 → 數據來源」追溯到具體檔案（sha256、下載日期）。
 - **第一階段包含**：地形（地政總署 5 米 DTM）、海洋深度（GEBCO 15 角秒）、土地覆蓋（MODIS）、18 個區議會分區（著色＋旗標＋面板）、
   人口／面積／密度／扶養比（政府統計處）、就業與行業結構（業務機構統計）、2021 年人口普查檔案、
-  全港 GDP 與三次產業、铁路／道路／机场／港口（OpenStreetMap）、发电廠（GEM）、
-  郊野公園体系与大學（OSM＋教資會）、百科、分享與導航。
-- **第一階段不包含**（见 §7 第二階段設想）：透镜、軍事、宗教、災害、貨運路線、分區 GDP（官方不發布）、
-  古跡／歷史建築（AMO 档案在 CSDI 門户後，無開放下載 API）、紅樹林／魚類養殖區邊界（同上）。
+  全港 GDP 與三次產業、铁路／道路／机场／港口（OpenStreetMap）、渡輪航線與八個陸路邊境管制站、
+  人口／就業密度透鏡、2002–2025 人口與 GDP 時間滑桿、发电廠（GEM）、郊野公園体系与大學（OSM＋教資會）、百科、分享與導航。
+- **第一階段不包含**（见 §7 第二階段設想）：分區 GDP（官方不發布）、TPU／選區邊界、古跡／歷史建築（AMO 档案在 CSDI
+  門户後，無開放下載 API）、紅樹林／魚類養殖區邊界（同上）、樓價／租金與交通流量透鏡（無開放區級數據）。
 
 ## 2. 投影与框架
 
@@ -88,6 +88,7 @@ states     → states.json            （18 區，world 順序；label、land、
 infrastructure → infrastructure.json（铁路/道路連結、机场、港口）
 resources  → resources.json         （发电廠；summary 按分區）
 wonders    → wonders.json           （郊野公園体系＋大學；parks 带 cells 供保護地暈线）
+lenses     → lenses.json            （人口密度、就業密度；逐格值，套用分區數字）
 catalog    → sources.json           （引用清單：url、sha256、bytes、retrieved）
 ```
 
@@ -101,18 +102,21 @@ catalog    → sources.json           （引用清單：url、sha256、bytes、r
 - **繁體中文**（zh-HK）：全部界面文字、百科、面板为繁體；字體 Noto Serif TC（離線退回系統宋體）。
 - 移除：render/china.js（附圖／斷續線）、minimap 附圖塊、terrain.js 的中國地理規則（黃土高原／盆地／pivot 田）。
 - 保留并改造：城市界面（分區档案、就業結構、交通与奇觀、比較）、圖層開關（铁路/道路/港口机场/奇觀）、
-  全港報告（yieldReport：分區排行榜）、百科（關於本圖／地圖說明／產出／分區／地形／資源／地塊改良／奇觀／數據來源）。
+  全港報告（yieldReport：分區排行榜）、百科（關於本圖／地圖說明／產出／分區／地形／資源／地塊改良／透鏡／奇觀／數據來源）。
 - 邊境符号：沿用 chinaciv 的「國界」線型，標籤改为「邊境」；區界＝分區著色分界（stateLines）。
 - 数字格式：萬／億；貨幣 HK$（nation.currency = "HKD"）；人口＝compact()。
 
 ## 7. 第二階段設想
 
-- 分區層级的更細數據：TPU／選區（DCCA）邊界与普查數據（CSDI 門户若開放 API）。
-- 古跡与歷史建筑（AMO 宣布 monuments／graded buildings）、紅樹林、魚類養殖區、海岸公園邊界（CSDI 門户）。
-- 透镜（lenses.json）：人口密度、就業密度、樓價／租金（差餉物業署）、交通流量。
-- 時間滑塊：2002–2025 人口序列（已在 pop_series）；GDP 序列（310-34102 已有 2000–2025）。
-- 渡輪航线、边界管制站、行車隧道／橋樑图层。
-- 顧問儀表盤（usaciv advisors）的中文版。
+- 分區層級的更細數據：TPU／選區（DCCA）邊界與普查數據（CSDI 門戶若開放 API）。
+- 古跡與歷史建築（AMO 宣布 monuments／graded buildings）、紅樹林、魚類養殖區（CSDI 門戶）。
+- 透鏡：樓價／租金（差餉物業估價署）、交通流量（人口密度與就業密度已完成，見 `lenses.json`）。
+- 時間滑桿：再加 GDP 以外的序列（如行業增加值），並把年份帶入 URL 分享。
+- 行車隧道／橋樑獨立圖層（現以道路／鐵路的「隧道／橋樑」虛線級呈現）。
+- 顧問儀表板（usaciv advisors）的中文版。
+
+已完成並移出本清單：分區人口密度／就業密度透鏡（`build/lenses.py`）、2002–2025 人口與 2000–2025 GDP
+時間滑桿（`ui/timeline.js`）、渡輪航線與八個邊境管制站（`infrastructure.json` 的 `ferries`／`border_control`）。
 
 ## 8. 决策日志（選錄）
 

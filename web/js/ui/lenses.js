@@ -184,8 +184,11 @@ export function initLensDock(opts) {
   }
 
   // ---- legend ---------------------------------------------------------------------------------------------------
+  // `_v` bumps when a caller (the time slider) rewrites a lens's values, so the histogram is not stale.
+  const histKey = (l) => `${l.id ?? ""}|${l._v ?? ""}`;
   function histogram(lens) {
-    if (histCache.has(lens.id)) return histCache.get(lens.id);
+    const key = histKey(lens);
+    if (histCache.has(key)) return histCache.get(key);
     const counts = new Array(BINS).fill(0);
     const t = lensScale(lens);
     const owner = w.raw.owner;
@@ -199,14 +202,14 @@ export function initLensDock(opts) {
       n++;
     }
     const h = { counts, n, max: Math.max(1, ...counts) };
-    histCache.set(lens.id, h);
+    histCache.set(key, h);
     return h;
   }
 
   function sourceLine(lens) {
     const src = sources.find((s) => s.id === lens.source);
     const name = src ? src.publisher && src.title.length > 44 ? src.publisher : src.title : lens.source;
-    const vintage = src?.vintage || lensFile?.vintage || "";
+    const vintage = lens.vintage || src?.vintage || lensFile?.vintage || "";
     return [name, vintage].filter(Boolean).map(esc).join(" · ");
   }
 

@@ -1,13 +1,14 @@
 // Static map layers for the map art, as factories over a model (model.js) and a switch state, so the app
 // (index.js) and the art gallery (web/dev/gallery.js) draw exactly the same thing.
 //
-//   makeLayers(model, on, {tips}) → [layer, …]   on = {roads, rail, hubs, wonders} (booleans, read live)
+//   makeLayers(model, on, {tips}) → [layer, …]   on = {roads, rail, ferries, border, hubs, wonders} (booleans, read live)
 //
-// z slots (render/map.js Z): roads 55 and rail 56 (above rivers and borders, under city tiles), protected land 57
-// (國家公園 hatching on hexes), ports & airports 65, wonders 67 (above city tiles, under the fog), name plates 68 (clear
-// of city banners and City View plaques). Everything is drawn into the cached static map; nothing animates.
-// (Phase 1 of chinaciv has no military or trade-route layers.)
-import { drawRoads, drawRail, drawPort, drawAirport, ROAD_MIN_RPX, RAIL_MIN_RPX } from "../../render/art/improvements.js";
+// z slots (render/map.js Z): roads 55 and rail 56 (above rivers and borders, under city tiles), ferry routes 58,
+// protected land 57 (國家公園 hatching on hexes), ports & airports 65, border posts 66, wonders 67 (above city tiles,
+// under the fog), name plates 68 (clear of city banners and City View plaques). Everything is drawn into the cached
+// static map; nothing animates.
+import { drawRoads, drawRail, drawFerries, drawPort, drawAirport, drawBorderPost,
+         ROAD_MIN_RPX, RAIL_MIN_RPX, FERRY_MIN_RPX } from "../../render/art/improvements.js";
 import { drawProtected, drawWonder, drawPlaque } from "../../render/art/sites.js";
 import { visibleSites, siteSize, hitSites } from "./model.js";
 import { esc } from "../../format.js";
@@ -75,6 +76,27 @@ export function makeLayers(model, on, { tips = {}, app = null } = {}) {
     tooltip: (it) => it
       ? `${esc(it.name_en || it.name || "車站")}${it.line ? `<br><span class="muted">${esc(it.line)}</span>` : ""}`
       : null,
+  };
+  const ferries = {
+    id: "ferries", z: 58, minRpx: FERRY_MIN_RPX,
+    visible: () => !!on.ferries && (m.data.infrastructure?.ferries || []).length > 0,
+    sig: ver,
+    draw(ctx, vp, w, o) {
+      ctx.globalAlpha = lensAlpha(o);
+      drawFerries(ctx, m.net, vp, o);
+    },
+  };
+  const border = {
+    id: "border", z: 66, minRpx: 3,
+    visible: () => !!on.border && m.borders.length > 0,
+    sig: ver,
+    list: (Rpx) => visibleSites(m, "border", m.borders, Rpx),
+    draw(ctx, vp, w, o) {
+      drawSites(ctx, vp, o, border.list(o.Rpx), (it, size) => drawBorderPost(ctx, it.x, it.y, size));
+    },
+    warm(ctx, vp, w, o) { border.draw(ctx, vp, w, o); },
+    hit: (x, y, Rpx) => hitSites(border.list(Rpx), x, y, Rpx, grid()),
+    tooltip: (it) => moved(it, tips.border?.(it.data, m) ?? null),
   };
   const protectedLand = {
     id: "protected", z: 57, minRpx: 3,
@@ -191,5 +213,5 @@ export function makeLayers(model, on, { tips = {}, app = null } = {}) {
     o.world();
   }
 
-  return [roads, rail, protectedLand, hubs, wonders, plates];
+  return [roads, rail, ferries, protectedLand, hubs, border, wonders, plates];
 }

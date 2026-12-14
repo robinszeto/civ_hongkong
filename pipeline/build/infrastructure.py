@@ -82,11 +82,20 @@ RULES = {
     "airports": "香港僅有一座民用機場（赤鱲角），跑道線形取自 OpenStreetMap；客運吞吐量留空（見 notes）。",
     "ports": "OpenStreetMap 暫無香港的 landuse=port 用地面（way 與 relation 兩種查詢皆無結果；貨櫃碼頭沒有標成此類用地面），"
              "本版不顯示港口數置；吞吐量留空（見 notes）。",
+    "ferries": "OpenStreetMap 的 route=ferry 航線（Overpass 提取，裁剪到香港範圍，0.1 km 簡化），以虛線航線繪製；"
+               "只顯示 OSM 有測繪的航線，班次、票價與營運商不在此。主題公園的筏子（Rafts）已排除。",
+    "border_control": "八個陸路邊境管制站（羅湖、落馬洲、落馬洲支線、文錦渡、沙頭角、深圳灣、香園圍、港珠澳大橋香港口岸）："
+                      "自 OpenStreetMap 的 border_control=yes 及名稱含「管制站」的地物，按關係＞路徑＞節點的優先次序"
+                      "取每個管制站的代表點（地物中心）。",
 }
 NOTES = {
     "airports": "機場管理局（AAHK）的客運統計沒有開放檔案下載，本版不顯示旅客吞吐量（null，非 0）；樞紐分級 L 為本項目按公開事實的編輯判斷（HKIA 每年客運量均超過一千萬人次）。詳見 AAHK 年報。",
     "ports": "貨櫃碼頭吞吐量由各碼頭經營公司自行公布，沒有官方的開放彙總檔案，本版不顯示吞吐量（null，非 0）；"
              "港口數置亦因 OpenStreetMap 沒有對應用地面而不顯示（null，非 0）。",
+    "ferries": "航線位置為 OpenStreetMap 測繪的概括線形，僅作示意；沒有班次、票價或載客量數據，因此不顯示（null，非 0）。"
+               "跨境航線只畫香港範圍內的一段。",
+    "border_control": "管制站數置取 OSM 地物中心，落在該管制站所在的六邊形或最近的海旁格；深圳灣管制站港方口岸區位於深圳水域，"
+                      "因此標在邊界附近的海格上。此層只表示位置，不含出入境人次（政府沒有分管制站的開放月度序列）。",
 }
 
 
@@ -479,11 +488,43 @@ def build() -> None:
             "x": xs, "y": ys, "cell": cell, "county": None, "cbsa": loc.city_of(cell), "state": loc.state_of(cell),
         })
 
+    # --- ferry routes: OSM route=ferry ways, projected and quantized like roads -------------------------
+    ferries = []
+    for f in osm.get("ferries") or []:
+        line = []
+        for lon, lat in f.get("line") or []:
+            x, y = proj(lon, lat)
+            line += [int(round(x / COORD_SCALE_KM)), int(round(y / COORD_SCALE_KM))]
+        name = _clean(f.get("name")) or _clean(f.get("name_en"))
+        if name and len(line) >= 4:
+            ferries.append([name, line])
+    ferries.sort(key=lambda f: f[0])
+
+    # --- border control points: one representative point per cross-boundary control point ---------------
+    border_control = []
+    for b in sorted(osm.get("border_control") or [], key=lambda b: b.get("id") or ""):
+        try:
+            x, y = proj(float(b["lon"]), float(b["lat"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        cell = grid.cell_at(x, y)  # any cell: the Shenzhen Bay HK port area sits on water outside the 18 districts
+        if cell < 0:
+            continue
+        xs, ys = loc.settle(x, y, cell)
+        border_control.append({
+            "id": b.get("id"), "name": b.get("name"), "name_en": b.get("name_en"),
+            "x": xs, "y": ys, "cell": cell,
+            "county": None, "cbsa": loc.city_of(cell), "state": loc.state_of(cell),
+            "osm_type": b.get("osm_type"), "osm_id": b.get("osm_id"),
+        })
+
     # vintage lives in the interim wrapper, not in the payload load_interim() returns
     osm_vintage = load_interim_payload("hk_osm").get("vintage")
     vintage = {"roads": osm_vintage, "rail": osm_vintage,
                "ports": "OpenStreetMap landuse=port（Overpass 提取）",
                "airports": "OpenStreetMap 跑道線形；機場數置",
+               "ferries": osm_vintage,
+               "border_control": osm_vintage,
                "crossings": load_interim_payload("hk_td_roads").get("vintage")}
     write_web("infrastructure.json", {
         "version": VERSION,
@@ -502,8 +543,11 @@ def build() -> None:
         "stations": stations,  # [name, name_en, x, y, line, tier] — map km, on the nearest heavy / light rail line
         "ports": ports,
         "airports": [airport] if airport else [],
+        "ferries": ferries,  # [[name, [x0, y0, x1, y1, …]], …] — map km on the coord_scale grid
+        "border_control": border_control,  # one point per cross-boundary control point
     })
     print(f"    roads {len(roads)} polylines, rail {len(rail)} polylines, {len(ports)} ports, "
+          f"ferries {len(ferries)}, border posts {len(border_control)}, "
           f"airport {'HKG' if airport else 'missing'}")
 
 
@@ -566,4 +610,14 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
         out.append(("WARN", "no airport site (HKIA missing?)"))
     else:
         out.append(("PASS", "airport site present (HKG)"))
+    ferries = infra.get("ferries") or []
+    if not ferries:
+        out.append(("WARN", "no ferry routes (hk_osm ferries chunk missing?)"))
+    else:
+        out.append(("PASS", f"ferries: {len(ferries)} route segments"))
+    border = infra.get("border_control") or []
+    if len(border) < 8:
+        out.append(("WARN", f"border control points: {len(border)}/8 found (OSM snapshot or cache incomplete)"))
+    else:
+        out.append(("PASS", f"border control points: all {len(border)} control points placed"))
     return out

@@ -98,9 +98,10 @@ export function specialty(city, nation) {
   return best && best.lq >= 1.15 ? best : null;
 }
 
-/** city.growth as a fraction (accepts a number, a percent > 1.5, or {rate|pct|value}); null when absent. */
+/** city.growth as a fraction (accepts a number, a percent > 1.5, or {rate|pct|value}); null when absent.
+ *  The time slider (ui/timeline.js) writes drawGrowth for a non-latest year: year-on-year change. */
 function growthOf(city) {
-  let g = city.growth;
+  let g = "drawGrowth" in city ? city.drawGrowth : city.growth;
   if (g && typeof g === "object") g = g.rate ?? (g.pct != null ? g.pct / 100 : g.value);
   if (!Number.isFinite(g)) return null;
   return Math.abs(g) > 1.5 ? g / 100 : g;
@@ -126,8 +127,9 @@ const metrics = new Map(); // `${city.id}|${layout}` -> measured layout (fonts a
 
 function measure(ctx, city, yields, nation, L) {
   const key = `${city.id}|${L.name}`;
+  const cityRef = `${city.name}${city.population}${city.sizePop}|${city.drawPop ?? ""}|${"drawGrowth" in city ? city.drawGrowth : ""}`;
   let m = metrics.get(key);
-  if (m && m.nation === nation && m.yields === yields && m.cityRef === city.name + city.population + city.sizePop) return m;
+  if (m && m.nation === nation && m.yields === yields && m.cityRef === cityRef) return m;
   ctx.save();
   const runs = smallCapRuns(city.name);
   let nameW = 0;
@@ -139,7 +141,7 @@ function measure(ctx, city, yields, nation, L) {
   const capital = isCapital(city);
   if (capital) nameW += L.star + 3;
   ctx.font = L.pop;
-  const pop = popShort(city.sizePop ?? city.population); // 2020 census when the stats year has none (drawn dimmed)
+  const pop = popShort(city.drawPop ?? city.sizePop ?? city.population); // time slider year, else stats-year / 2021 census
   const popW = ctx.measureText(pop).width;
   const growth = growthOf(city);
   const chevW = growth == null ? 0 : L.chev + 3;
@@ -159,7 +161,7 @@ function measure(ctx, city, yields, nation, L) {
   const tierW = parts.length ? Math.ceil(yieldsW + 18) : 0;
   m = {
     runs, nameW, capital, pop, popW, chevW, capW, parts, yieldsW, tierW, spec, specW, plateW,
-    growth, growthTxt, growthW, nation, yields, cityRef: city.name + city.population + city.sizePop, census: !!city.sizeFromCensus,
+    growth, growthTxt, growthW, nation, yields, cityRef, census: city.drawPop == null && !!city.sizeFromCensus,
   };
   metrics.set(key, m);
   return m;
