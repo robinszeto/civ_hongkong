@@ -10,6 +10,26 @@ hkciv 是一個**視覺化作品（不是遊戲）**：把真實的中華人民�
 來自政府統計處的官方統計；鐵路、道路、渡輪、機場、港口、邊境管制站、發電廠、醫院、消防局、警署和郊野公園
 都畫在它們所在的地塊上。每一個數字都能在應用內的**百科 → 數據來源**裡追溯到出處（檔案 URL、sha256、下載日期）。
 
+<!-- Screenshots: 1600×900, WebP q90. -->
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/terrain-hong-kong-island.webp" alt="地形：維港兩岸（港島、九龍與新界）" width="100%"></td>
+    <td width="50%"><img src="docs/screenshots/terrain-new-territories-west.webp" alt="地形：新界西（屯門、元朗）" width="100%"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>地形 · 維港兩岸</sub></td>
+    <td align="center"><sub>地形 · 新界西（屯門、元朗）</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/lens-population-growth.webp" alt="人口增長透鏡（2020–2025）" width="100%"></td>
+    <td width="50%"><img src="docs/screenshots/lens-old-age-share.webp" alt="65 歲及以上比例透鏡" width="100%"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>透鏡 · 人口增長（2020–2025）</sub></td>
+    <td align="center"><sub>透鏡 · 65 歲及以上比例</sub></td>
+  </tr>
+</table>
+
 本項目改編自 Andrej Karpathy 的 [usaciv](https://karpathy.ai/usaciv)（MIT 許可證），沿用 chinaciv 的架構與
 全部手繪代碼美術，把數據管線和介面改成香港版、繁體中文。
 
