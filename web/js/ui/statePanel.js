@@ -10,7 +10,7 @@ import { yieldGrid, amenities, industries, gdpRow, sectors, popLine, growthSpan,
  */
 export function openStatePanel(idx, ctx) {
   const { w, nation } = ctx;
-  const n = nation.nation;
+  const n = nation?.nation || {};
   const geo = w.raw.states[idx] || {};
   // states.json is in the same order as world.json states; fall back to matching by fips.
   let st = ctx.states?.[idx];

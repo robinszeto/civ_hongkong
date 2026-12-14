@@ -135,7 +135,8 @@ export function composeImage(info, { height = IMG_H } = {}) {
   if (lens?.ramp?.length) {
     const rx = mx + 50, ry = cy + 4, rw = 330, rh = 12;
     const rg = ctx.createLinearGradient(rx, 0, rx + rw, 0);
-    lens.ramp.forEach((c, i) => rg.addColorStop(i / (lens.ramp.length - 1), c));
+    if (lens.ramp.length === 1) rg.addColorStop(0, lens.ramp[0]); // one stop = flat colour; i/(1-1) would be NaN
+    else lens.ramp.forEach((c, i) => rg.addColorStop(i / (lens.ramp.length - 1), c));
     ctx.fillStyle = "rgba(0,0,0,.6)";
     ctx.fillRect(rx - 1, ry - 1, rw + 2, rh + 2);
     ctx.fillStyle = rg;

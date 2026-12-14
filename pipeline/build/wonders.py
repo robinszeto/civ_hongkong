@@ -88,7 +88,10 @@ def pole_cell(grid: HexGrid, cells: list[int]) -> int | None:
     dist = {}
     queue = deque()
     for c in cells:
-        if any(n not in cellset for n in grid.neighbours(c)):
+        nb = grid.neighbours(c)
+        # a frame-edge cell has fewer than 6 in-range neighbours: it is on the set's border even when
+        # every in-range neighbour belongs to the set (cities.py / states.py seed the same way)
+        if len(nb) < 6 or any(n not in cellset for n in nb):
             dist[c] = 0
             queue.append(c)
     while queue:
@@ -221,7 +224,7 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
     p = Path(web_dir) / "wonders.json"
     if not p.exists():
         return [("NOTE", "wonders.json missing (run: uv run python -m pipeline build wonders)")]
-    won = json.loads(p.read_text())
+    won = json.loads(p.read_text(encoding="utf-8"))
     items = won.get("wonders") or []
     by_rule = {}
     for w in items:

@@ -263,6 +263,7 @@ function place(m) {
     if (!t) taken.set(cell, (t = new Set()));
     const centreFree = !isCity && !(res && res.get(cell)?.length) && !t.has(-1);
     let slot = -1;
+    let overflow = false;
     if (!centreFree) {
       // lean toward the true point (for a moved site: toward the city it belongs to)
       const pref = it.nudged ? (Math.atan2(grid.cy(it.cell) - grid.cy(cell), grid.cx(it.cell) - grid.cx(cell)) * 180) / Math.PI : it.pref ?? 90;
@@ -272,10 +273,23 @@ function place(m) {
         const d = angDist(deg, pref) + k * 0.01;
         if (d < bestD) { bestD = d; best = k; }
       });
-      slot = best >= 0 ? best : t.size % 6;
+      if (best >= 0) slot = best;
+      else overflow = true; // all six ring slots taken: 7+ sites on this hex
+    }
+    let ox = 0, oy = 0;
+    if (slot >= 0) {
+      [ox, oy] = (isCity ? CITY_RING : RING)[slot];
+    } else if (overflow) {
+      // t.size % 6 would land on slot 0 — already taken — and stack two glyphs exactly. Spread the
+      // overflow over an inner ring instead, and shrink it so it stays legible beside its neighbours.
+      const nOver = [...t].filter((s) => s === -2).length;
+      const deg = RING[nOver % 6][2];
+      ox = 0.3 * Math.cos((deg * Math.PI) / 180);
+      oy = 0.3 * Math.sin((deg * Math.PI) / 180);
+      it.k = Math.min(it.k, 0.5);
+      slot = -2;
     }
     t.add(slot);
-    const [ox, oy] = slot < 0 ? [0, 0] : (isCity ? CITY_RING : RING)[slot];
     it.x = grid.cx(cell) + ox * R;
     it.y = grid.cy(cell) + oy * R;
     it.slot = slot;

@@ -206,7 +206,8 @@ function reportUnemployment(rep, n, st, metros) {
   const ss = sorted(st, u);
   if (ss.length >= 2) rep.context.push(`${rep.scope.label}介於 ${pct(ss.at(-1).v)} 到 ${pct(ss[0].v)} 之間`);
 
-  const tone = (v) => (!fin(n.unemployment) || Math.abs(v / n.unemployment - 1) < 0.03 ? null : v > n.unemployment ? "bad" : "good");
+  // n.unemployment === 0 would make v/n an infinite ratio: no meaningful comparison, so no tone.
+  const tone = (v) => (!fin(n.unemployment) || n.unemployment <= 0 || Math.abs(v / n.unemployment - 1) < 0.03 ? null : v > n.unemployment ? "bad" : "good");
   const row = (label, x) => ({ label: `${label}: ${x.r.name}`, sub: x.r.kind === "city" ? x.r.sub : "", value: x.v, text: pct(x.v), tone: tone(x.v) });
   const spread = (list) => (list.length >= 3 ? [row("最高", list[0]), row("中位", list[Math.floor(list.length / 2)]), row("最低", list.at(-1))] : []);
   const groups = [];

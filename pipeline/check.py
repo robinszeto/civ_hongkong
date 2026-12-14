@@ -31,7 +31,7 @@ def load(name: str):
     p = WEB_DATA / name
     if not p.exists():
         return None
-    return json.loads(p.read_text())
+    return json.loads(p.read_text(encoding="utf-8"))
 
 
 def is_num(v) -> bool:
@@ -41,26 +41,42 @@ def is_num(v) -> bool:
 # ---------------------------------------------------------------- world.json
 
 
-def check_world(w) -> list[int]:
+def check_world(w) -> int:
     """Returns the grid size (or 0 when world.json is missing/invalid)."""
     if w is None:
         emit("FAIL", "world.json missing (run: uv run python -m pipeline build world)")
         return 0
     out = []
+
+    def bail() -> int:
+        """Emit what was collected so far and report no grid size."""
+        for level, msg in out:
+            emit(level, msg)
+        return 0
+
     if w.get("version") != WORLD_VERSION:
         out.append(("FAIL", f"world.json version {w.get('version')!r}, expected {WORLD_VERSION}"))
     grid = w.get("grid") or {}
     cols, rows, radius = grid.get("cols"), grid.get("rows"), grid.get("radius")
     if not (is_num(cols) and is_num(rows) and is_num(radius)):
         out.append(("FAIL", f"world.json grid invalid: {grid}"))
-        return out
+        return bail()
     size = cols * rows
+    lengths_ok = True
     for key in ("owner", "elev", "elev_max", "water", "relief", "cover"):
         arr = w.get(key)
         if not isinstance(arr, list) or len(arr) != size:
             out.append(("FAIL", f"world.json {key}: expected {size} values, got {len(arr) if isinstance(arr, list) else '?'}"))
+            lengths_ok = False
+    if not lengths_ok:
+        # Every check below cross-indexes these arrays by cell; mismatched lengths would raise IndexError
+        # (or TypeError on a null owner) instead of reporting cleanly, so stop at the length FAIL.
+        return bail()
     owner = w.get("owner") or []
-    if owner and max(owner) > 17:
+    if any(not is_num(v) for v in owner):
+        out.append(("FAIL", "world.json owner: non-numeric values"))
+        return bail()  # the per-cell checks below compare owner values; a null would raise, not report
+    if max(owner) > 17:
         out.append(("FAIL", f"world.json owner: max {max(owner)} outside [-2, 17]"))
     states = w.get("states") or []
     codes = [s.get("fips") for s in states]
@@ -247,7 +263,7 @@ def check_cities(rows, world_size: int) -> None:
     pops = [r.get("population") for r in rows]
     if any(p is None for p in pops):
         out.append(("WARN", "cities.json: some districts have no population"))
-    if pops == sorted(pops, reverse=True):
+    elif pops == sorted(pops, reverse=True):  # None is unorderable against ints; the WARN above covers it
         out.append(("PASS", "cities.json: sorted by population descending"))
     else:
         out.append(("FAIL", "cities.json not sorted by population descending"))

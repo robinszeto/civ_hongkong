@@ -13,7 +13,7 @@ export function provinceIndex(w, ref) {
  */
 export function openCityPanel(city, ctx) {
   const { w, nation } = ctx;
-  const n = nation.nation;
+  const n = nation?.nation || {};
   const owner = city.cell != null ? w.raw.owner[city.cell] : -1;
   const col = css(w.stateColor[owner] || [190, 190, 190]);
 

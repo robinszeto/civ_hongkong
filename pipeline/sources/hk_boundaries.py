@@ -54,7 +54,13 @@ class HkBoundaries(Source):
             name_zh_file = str(p.get("地區") or "").strip()
             if code not in hk.DISTRICTS:
                 raise ValueError(f"hk_boundaries: unexpected district code {code!r} in the HAD file")
-            rings = [thin_ring(r, TOL_DEG) for r in geojson_rings(f["geometry"])]
+            geom = f.get("geometry")
+            if not geom:
+                # GeoJSON allows a null geometry (placeholder row); the codes check below fails loudly
+                # if a whole district is missing, so skipping here keeps the crash message clear.
+                print(f"      note: district {code!r} has no geometry; skipped")
+                continue
+            rings = [thin_ring(r, TOL_DEG) for r in geojson_rings(geom)]
             districts.append({"code": code, "name_en_file": name_en_file, "name_zh_file": name_zh_file, "rings": rings})
         got = sorted(d["code"] for d in districts)
         if got != hk.codes():

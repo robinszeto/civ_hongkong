@@ -73,6 +73,8 @@ class HkCensdPop(Source):
             period = int(row["period"])
             sv = row["sv"]
             fig = row["figure"]
+            if fig is None or isinstance(fig, str):
+                continue  # C&SD nulls/suppresses some estimates; skip instead of crashing the whole source
             if sv == "LA":
                 rec["area_series"][period] = fig
             elif sv == "MYPOPN_LAND":
@@ -101,7 +103,10 @@ class HkCensdPop(Source):
                 continue
             period = int(row["period"])
             key = "dep_ratio" if row["sv"] == "DEP_RATIO" else "dep_ratio_xfdh"
-            rec.setdefault(key + "_series", {})[period] = row["figure"]
+            fig = row["figure"]
+            if fig is None or isinstance(fig, str):
+                continue
+            rec.setdefault(key + "_series", {})[period] = fig
         for rec in list(districts.values()) + [total]:
             for key in ("dep_ratio", "dep_ratio_xfdh"):
                 ser = rec.get(key + "_series", {})

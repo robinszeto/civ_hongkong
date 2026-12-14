@@ -140,10 +140,10 @@ function tileLegend(m) {
 
 // --- economy -------------------------------------------------------------------------------------------------------
 function economy(m) {
-  const c = m.city, nat = m.nation, n = nat.nation;
+  const c = m.city, nat = m.nation || {}, n = nat.nation || {};
   const r = c.ranks || {};
   const cities = m.cityList;
-  const yields = nat.yields.map((y) => {
+  const yields = (nat.yields || []).map((y) => {
     const v = c.yields?.[y.key];
     const rk = r[y.key];
     return `<div class="cv-yield" style="--yc:${esc(y.color)}" title="${esc(y.label)}：${esc(y.description || "")}">

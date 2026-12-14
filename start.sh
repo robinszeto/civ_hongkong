@@ -17,8 +17,11 @@ command -v uv >/dev/null 2>&1 || {
   exit 1
 }
 
-# 已经有一个由本脚本启动的实例在跑？
-if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+# 已经有一个由本脚本启动的实例在跑？pidfile 里的 PID 可能已被无关进程复用（崩溃／重启后），
+# 核对命令行确定真的是本项目的服务器才认它。
+OLD_PID=$(cat "$PIDFILE" 2>/dev/null || true)
+if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null \
+   && ps -p "$OLD_PID" -o command= 2>/dev/null | grep -q -- "-m pipeline"; then
   PORT=$(cat "$PORTFILE" 2>/dev/null || echo 8765)
   echo "服务器已在运行：http://127.0.0.1:$PORT/"
   [ "$OPEN_BROWSER" = 1 ] && open "http://127.0.0.1:$PORT/"
@@ -36,19 +39,24 @@ nohup uv run python -m pipeline serve --port "$PORT" >"$LOGFILE" 2>&1 &
 echo $! >"$PIDFILE"
 echo "$PORT" >"$PORTFILE"
 
-# 等待服务器就绪
-for _ in $(seq 1 60); do
-  if curl -sf -o /dev/null "http://127.0.0.1:$PORT/"; then
+# 等待服务器就绪（uv 冷启动要建 venv／下载 Python，给足 60 秒）；进程死了就立刻失败，
+# curl 成功也要求我们的进程还活着，免得把别人抢占端口的服务当成自己的。
+SERVER_PID=$(cat "$PIDFILE")
+for _ in $(seq 1 120); do
+  if kill -0 "$SERVER_PID" 2>/dev/null && curl -sf -o /dev/null "http://127.0.0.1:$PORT/"; then
     echo "hkciv 已啟動：http://127.0.0.1:$PORT/"
     echo "日志：$(pwd)/$LOGFILE   停止：./stop.sh"
     [ "$OPEN_BROWSER" = 1 ] && open "http://127.0.0.1:$PORT/"
     exit 0
   fi
-  kill -0 "$(cat "$PIDFILE")" 2>/dev/null || break
+  kill -0 "$SERVER_PID" 2>/dev/null || break
   sleep 0.5
 done
 
 echo "错误：服务器未能启动。最近日志：" >&2
 tail -20 "$LOGFILE" >&2 || true
+# 不留孤儿：uv 可能还在慢慢启动，把它（和它的 python 子进程）结束掉再删记录
+for kid in $(pgrep -P "$SERVER_PID" 2>/dev/null); do kill "$kid" 2>/dev/null; done
+kill "$SERVER_PID" 2>/dev/null
 rm -f "$PIDFILE" "$PORTFILE"
 exit 1

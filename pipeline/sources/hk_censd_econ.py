@@ -99,7 +99,10 @@ class HkCensdEcon(Source):
             m = re.match(r"^([A-Z])\s*[:：]", row.get("INDDesc") or "")
             if sec != "Total":
                 sections[sec] = (row.get("INDDesc") or "").split(":", 1)[-1].split("：", 1)[-1].strip() or sections.get(sec, sec)
-            sums[(dc, sec, row["sv"])].append(row["figure"])
+            fig = row["figure"]
+            if fig is None or isinstance(fig, str):
+                continue  # a null/suppressed month must not poison the annual mean (or crash it)
+            sums[(dc, sec, row["sv"])].append(fig)
         def agg(dc: str) -> dict:
             out = {"establishments": None, "engaged": None, "by_industry": {}}
             for sec in sorted(sections) + ["Total"]:
@@ -113,6 +116,8 @@ class HkCensdEcon(Source):
             return out
         districts = {c: agg(c) for c in hk.codes()}
         total = agg("")
+        if all(d["engaged"] is None for d in districts.values()) and total["engaged"] is None:
+            raise ValueError("hk_censd_econ: 215-16002 parsed no engaged figures at all (table layout changed?)")
         # sanity: sections should roughly sum to the total
         for name, rec in (("total", total), *districts.items()):
             s = sum(v for k, v in rec["by_industry"].items() if k != "Total")
@@ -137,10 +142,13 @@ class HkCensdEcon(Source):
         market: dict[str, int] = {}
         basic: dict[str, int] = {}
         for row in t2["dataSet"]:
+            fig = row["figure"]
+            if fig is None or isinstance(fig, str):
+                continue
             if row["sv"] == "CUR":
-                market[row["period"]] = int(row["figure"])
+                market[row["period"]] = int(fig)
             elif row["sv"] == "BASICGDPP":
-                basic[row["period"]] = int(row["figure"])
+                basic[row["period"]] = int(fig)
         t3 = _fetch(self, "310-34101", "en")
         act: dict[str, dict[str, int]] = defaultdict(dict)  # activity → period → HK$ million
         for row in t3["dataSet"]:
@@ -148,10 +156,15 @@ class HkCensdEcon(Source):
                 continue
             a = (row.get("ACTIVITYDesc") or "").strip()
             if a in GDP_AGGREGATES:
-                act[a][row["period"]] = int(row["figure"])
+                fig = row["figure"]
+                if fig is None or isinstance(fig, str):
+                    continue
+                act[a][row["period"]] = int(fig)
         for a in GDP_AGGREGATES:
             if str(year) not in act[a]:
                 raise ValueError(f"hk_censd_econ: 310-34101 has no {year} figure for {a!r}")
+        if str(year) not in market:
+            raise ValueError(f"hk_censd_econ: 310-34102 has no {year} market-price (CUR) figure")
         prim = act[GDP_PRIMARY][str(year)]
         sec = sum(act[a][str(year)] for a in GDP_SECONDARY)
         ter = act[GDP_TERTIARY][str(year)]

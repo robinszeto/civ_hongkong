@@ -289,6 +289,15 @@ def _dp(pts: list, tol: float) -> list:
     return [p for p, k in zip(pts, keep) if k]
 
 
+def _dp_km(eq, pts: list, tol_km: float) -> list:
+    """Douglas–Peucker with a tolerance in map km: project the (lon, lat) line to equirect km, simplify
+    there, then project back. _dp's tolerance is in the units of its input, so passing degree coords with
+    a km tolerance would simplify at ~100 km (0.1° ≈ 11 km) and collapse short lines to their endpoints."""
+    if len(pts) <= 2:
+        return list(pts)
+    return [eq.inverse(x, y) for x, y in _dp([eq(x, y) for x, y in pts], tol_km)]
+
+
 def _assemble_rings(members: list[dict], role: str, tol: float = 2e-5) -> list[list]:
     """Chain member ways with the given role into closed rings (OSM relation geometry).
 
@@ -503,7 +512,9 @@ class HkOsm(Source):
         feats = json.loads((self.raw_dir / HAD_FILE).read_text(encoding="utf-8"))["features"]
         rings = []
         for f in feats:
-            g = f["geometry"]
+            g = f.get("geometry")
+            if not g:
+                continue  # a null-geometry placeholder row must not crash the clip mask
             polys = g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
             for poly in polys:
                 rings.extend(poly)
@@ -608,7 +619,7 @@ class HkOsm(Source):
                 continue
             try:
                 have = {(s.get("name_en") or s.get("name") or "").strip().casefold() for s in stations}
-                for s in json.loads(supp_file.read_text()):
+                for s in json.loads(supp_file.read_text(encoding="utf-8")):
                     name, name_en = s.get("name"), s.get("name_en")
                     if (name_en or name or "").strip().casefold() in have:
                         continue
@@ -655,9 +666,10 @@ class HkOsm(Source):
                     if not any(inside(lon, lat) for lon, lat in coords):
                         continue
                     for run in clip_frame(coords):
-                        simplified = _dp(run, FERRY_TOLERANCE_KM)
+                        simplified = _dp_km(eq, run, FERRY_TOLERANCE_KM)
                         if len(simplified) >= 2:
-                            ferries.append({"name": name, "name_en": name_en, "line": simplified})
+                            ferries.append({"name": name, "name_en": name_en,
+                                            "line": [[round(x, DIGITS), round(y, DIGITS)] for x, y in simplified]})
             except (ValueError, OSError, EOFError) as exc:
                 print(f"    ! ferry chunk unreadable, no ferry routes: {exc}")
         else:
@@ -793,9 +805,9 @@ class HkOsm(Source):
         rail_out = {tier: simplify(items, tier_names[tier]) for tier, items in rail.items()}
         roads_out = {hw: simplify(items, hw) for hw, items in roads.items()}
 
-        # rivers: simplify only (they are mostly single, non-parallel lines)
+        # rivers: simplify only (they are mostly single, non-parallel lines), at the km tolerance
         rivers = [{**it, "line": [[round(x, DIGITS), round(y, DIGITS)] for x, y in
-                                   _dp(it["line"], TOLERANCE_KM)]} for it in rivers if len(it["line"]) >= 2]
+                                   _dp_km(eq, it["line"], TOLERANCE_KM)]} for it in rivers if len(it["line"]) >= 2]
 
         # --- parks: assemble relation geometry, keep those centred in HK -------------------------
         parks = []

@@ -21,7 +21,10 @@ def atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
-        tmp.write_text(text, encoding="utf-8")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())  # durable before the rename, so a crash cannot leave a truncated file
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -39,14 +42,16 @@ def save_interim(name: str, data: dict, *, vintage: str | None = None) -> None:
     }
     if files is not None:
         payload["files"] = sorted(str(f) for f in files)
-    atomic_write_text(INTERIM / f"{name}.json", json.dumps(payload, separators=(",", ":")))
+    # allow_nan=False: fail here, at process time, rather than letting a NaN ride into an interim file and
+    # detonate much later as an opaque ValueError from write_web inside some unrelated builder.
+    atomic_write_text(INTERIM / f"{name}.json", json.dumps(payload, separators=(",", ":"), allow_nan=False))
 
 
 def load_interim_payload(name: str) -> dict:
     path = INTERIM / f"{name}.json"
     if not path.exists():
         raise FileNotFoundError(f"interim '{name}' missing – run: uv run python -m pipeline process {name}")
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def load_interim(name: str) -> Any:

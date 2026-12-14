@@ -264,7 +264,7 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
     p = Path(web_dir) / "cities.json"
     if not p.exists():
         return [("NOTE", "cities.json missing (run: uv run python -m pipeline build cities)")]
-    rows = json.loads(p.read_text())
+    rows = json.loads(p.read_text(encoding="utf-8"))
     if len(rows) != 18:
         out.append(("FAIL", f"cities.json has {len(rows)} rows, expected 18 districts"))
     else:
@@ -283,7 +283,7 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
         out.append(("WARN", "district GDP handling: expected null + note everywhere"))
     np = Path(web_dir) / "nation.json"
     if np.exists():
-        nat = json.loads(np.read_text())
+        nat = json.loads(np.read_text(encoding="utf-8"))
         g = nat.get("nation", {}).get("gdp")
         if not (isinstance(g, (int, float)) and 2e12 <= g <= 6e12):
             out.append(("WARN", f"nation GDP HK${g} outside the plausible 2–6 trillion window"))

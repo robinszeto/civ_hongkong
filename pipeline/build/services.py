@@ -125,7 +125,7 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
     if not p.exists():
         return [("NOTE", "services.json missing (run: uv run python -m pipeline build services)")]
     try:
-        doc = json.loads(p.read_text())
+        doc = json.loads(p.read_text(encoding="utf-8"))
     except (ValueError, OSError) as exc:
         return [("FAIL", f"services.json unreadable: {exc}")]
     types = {t.get("id") for t in doc.get("types") or []}

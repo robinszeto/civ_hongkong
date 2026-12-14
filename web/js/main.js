@@ -1014,6 +1014,7 @@ async function main() {
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     cam.stop();
+    clearTimeout(pendingTap); // a new gesture invalidates any tap-selection still waiting on the double-tap timer
     if (pointers.size === 1) drag = { moved: 0 };
     else if (pointers.size === 2) {
       drag = { moved: 99 }; // a two-finger gesture is never a tap
@@ -1115,7 +1116,9 @@ async function main() {
     pointers.delete(e.pointerId);
     pinch = null;
     if (gestureZoom) { gestureZoom = false; requestDraw(); }
-    drag = null;
+    // Other pointers may still be down (the OS cancelled one finger of a pinch): keep panning alive for
+    // them instead of dropping every move. moved:99 makes the gesture a non-tap, so no stray selection.
+    drag = pointers.size ? { moved: 99 } : null;
     canvas.classList.remove("dragging");
   });
   canvas.addEventListener("pointerleave", () => {
@@ -1167,6 +1170,9 @@ async function main() {
 
   window.addEventListener("keydown", (e) => {
     if (e.defaultPrevented) return;
+    // While an IME is composing, the keydowns belong to the composition (Enter commits, Escape cancels it);
+    // running app shortcuts here would close panels mid-conversion. Let the input/IME handle them.
+    if (e.isComposing || e.keyCode === 229) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if ((e.metaKey || e.ctrlKey) && !e.altKey && k === "k") {
       e.preventDefault();

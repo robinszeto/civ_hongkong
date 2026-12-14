@@ -87,7 +87,7 @@ class Srtm(Source):
                 dy = 30.0  # N-S spacing of an arc-second row, metres
                 for c in range(c0, c1, STRIDE):
                     v = struct.unpack_from(">h", raw, (base + c) * 2)[0]
-                    if v == VOID:
+                    if v == VOID or v <= 0:  # voids and the ocean (SRTM is a land DEM; water reads ~0 or below)
                         continue
                     east, west = value(r, c + STRIDE), value(r, c - STRIDE)
                     north, south = value(r - STRIDE, c), value(r + STRIDE, c)

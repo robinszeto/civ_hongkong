@@ -7,7 +7,10 @@ const DEBOUNCE_MS = 350;
 export function parseHash(hash) {
   const p = new URLSearchParams(String(hash || "").replace(/^#/, ""));
   const out = { lens: p.get("lens") || null, city: p.get("city") || null, state: p.get("state") || null, at: null };
-  const at = (p.get("at") || "").split(",").map(Number);
+  const atRaw = (p.get("at") || "").split(",");
+  // Number("") is 0, which would pass the finite check and silently frame the map at zoom 0; a blank
+  // field (truncated link, "at=46,31,") is malformed, so map it to NaN and let the check reject it.
+  const at = atRaw.map((s) => (s.trim() === "" ? NaN : Number(s)));
   if (at.length === 3 && at.every(Number.isFinite)) out.at = at;
   return out;
 }

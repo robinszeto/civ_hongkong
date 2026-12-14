@@ -588,8 +588,11 @@ def build() -> None:
         slope_hex[i] = round(mean_slope)
         shade[i] = hillshade(mean_slope * ax / norm, mean_slope * ay / norm)
     lit = [s for i, s in enumerate(shade) if water[i] == LAND and s]
-    mean_abs = sum(abs(s) for s in lit) // max(1, len(lit))
-    print(f"    hillshade from {len(lit)} land hexes (shade {min(lit)}..{max(lit)}, mean |{mean_abs}|)")
+    if lit:
+        mean_abs = sum(abs(s) for s in lit) // len(lit)
+        print(f"    hillshade from {len(lit)} land hexes (shade {min(lit)}..{max(lit)}, mean |{mean_abs}|)")
+    else:
+        print("    hillshade: no land hex with non-zero shade (no usable DEM slope)")
 
     # --- land cover from hk_landcover (lon/lat raster) ----------------------------------------------------
     rows, legend = lc["rows"], lc["legend"]
@@ -747,7 +750,7 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
     p = Path(web_dir) / "world.json"
     if not p.exists():
         return [("NOTE", "world.json missing (run: uv run python -m pipeline build world)")]
-    w = json.loads(p.read_text())
+    w = json.loads(p.read_text(encoding="utf-8"))
     out: list[tuple[str, str]] = []
     if w.get("version") != VERSION:
         return [("FAIL", f"world.json version {w.get('version')!r}, expected {VERSION}")]

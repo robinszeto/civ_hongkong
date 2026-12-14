@@ -105,17 +105,28 @@ def select_builders(names, builders: dict[str, ModuleType], with_deps: bool = Fa
 
 
 def helper_files(module_file: Path, seen: set[Path] | None = None) -> set[Path]:
-    """The module file plus sibling modules it imports relatively (e.g. build/yields.py), transitively."""
+    """The module file plus the modules it imports relatively — siblings (build/yields.py) and packages
+    above it (..core.geo, ..core) — transitively. level 1 = own package, level 2 = parent package, …"""
     module_file = Path(module_file)
     seen = set() if seen is None else seen
     if module_file in seen or not module_file.exists():
         return seen
     seen.add(module_file)
-    for node in ast.walk(ast.parse(module_file.read_text())):
-        if isinstance(node, ast.ImportFrom) and node.level == 1:
-            names = [node.module] if node.module else [a.name for a in node.names]
-            for n in names:
-                helper_files(module_file.parent / f"{n.split('.')[0]}.py", seen)
+    for node in ast.walk(ast.parse(module_file.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.level >= 1:
+            pkg = module_file.parent
+            for _ in range(node.level - 1):
+                pkg = pkg.parent
+            mod = (node.module or "").replace(".", "/")
+            if mod:
+                # `from ..core.geo import X` → the geo module itself; the names are symbols inside it
+                helper_files(pkg / f"{mod}.py", seen)
+                pkg = pkg / mod
+            for a in node.names:
+                # `from ..core import hk` → hk is a submodule of core
+                helper_files(pkg / f"{a.name}.py", seen)
+            if mod:
+                helper_files(pkg / "__init__.py", seen)
     return seen
 
 

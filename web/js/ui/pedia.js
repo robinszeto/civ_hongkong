@@ -87,12 +87,12 @@ export function initPedia(data) {
       <p>把《文明》的產出對應到真實指標。<b>香港的官方統計沒有分區 GDP</b>（政府統計處的國家賬目只按全港編製），
       因此<b>金幣＝各區從業人數</b>（業務機構統計，公務員除外）——這是最完整、覆蓋全部 18 區的官方分區經濟指標。
       其餘產出的口徑見下表（每項對所有分區使用同一口徑；沒有數據的分區留空）。</p>
-      <table>${data.nation.yields.map((y) => `<tr><td class="ic" style="color:${esc(y.color)}">${glyph(y, 26)}</td><td><b style="color:${esc(y.color)}">${esc(y.label)}</b><br>${esc(y.description)}</td></tr>`).join("")}</table>
+      <table>${(data.nation?.yields || []).map((y) => `<tr><td class="ic" style="color:${esc(y.color)}">${glyph(y, 26)}</td><td><b style="color:${esc(y.color)}">${esc(y.label)}</b><br>${esc(y.description)}</td></tr>`).join("")}</table>
       ${nScope}`],
     states: ["分區", () => `
       ${h2("terrain", "🗺️", "分區")}
       <p>點擊陸地六邊形即可打開所在的區議會分區（18 區：港島 4 區、九龍 5 區、新界 9 區）。分區的數字取自政府統計處的
-      分區統計表（${esc(data.nation.vintage || "")}），人口為年中估計，就業為業務機構統計的從業人數。</p>
+      分區統計表（${esc(data.nation?.vintage || "")}），人口為年中估計，就業為業務機構統計的從業人數。</p>
       <p><b>排名</b>（“第 3 / 18 位”）在有數據的區議會分區之間比較，1 為最大；缺少數據的分區不參與排名。</p>
       ${data.states ? "" : `<p class="muted">本次數據構建沒有 states.json，分區面板只顯示名稱。</p>`}`],
     terrain: ["地形", () => {

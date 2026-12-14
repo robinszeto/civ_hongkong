@@ -142,7 +142,7 @@ def energy_by_state(web_dir: Path = WEB_DATA) -> dict[str, dict] | None:
     path = Path(web_dir) / "resources.json"
     if not path.exists():
         return None
-    res = json.loads(path.read_text())
+    res = json.loads(path.read_text(encoding="utf-8"))
     items = res.get("items") or []
     if any(it.get("state") and str(it["state"]) not in hk.DISTRICTS for it in items):
         print("    resources.json is not keyed by district code: energy left null")
@@ -266,8 +266,8 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
     p = Path(web_dir) / "states.json"
     if not p.exists():
         return [("NOTE", "states.json missing (run: uv run python -m pipeline build states)")]
-    rows = json.loads(p.read_text())
-    w = json.loads((Path(web_dir) / "world.json").read_text()) if (Path(web_dir) / "world.json").exists() else {}
+    rows = json.loads(p.read_text(encoding="utf-8"))
+    w = json.loads((Path(web_dir) / "world.json").read_text(encoding="utf-8")) if (Path(web_dir) / "world.json").exists() else {}
     codes = [s.get("fips") for s in w.get("states", [])]
     if codes and [r.get("fips") for r in rows] != codes:
         out.append(("FAIL", "states.json order/disagrees with world.json states"))

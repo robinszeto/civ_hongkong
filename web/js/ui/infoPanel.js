@@ -30,7 +30,7 @@ const panelEl = () => document.getElementById("city-panel");
 
 // Yield tiles; `ranks` (optional) adds "第 3 / 18 位" under each.
 export function yieldGrid(nation, yields, ranks = null, rankOf = 0) {
-  return nation.yields
+  return (nation?.yields || [])
     .map((y) => {
       const v = yields?.[y.key];
       const r = ranks?.[y.key];

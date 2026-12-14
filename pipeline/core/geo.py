@@ -195,10 +195,12 @@ def bbox_intersects(points: Iterable[tuple[float, float]], bbox: tuple[float, fl
 
 
 def polygon_area_km2(rings: list[list[tuple[float, float]]]) -> float:
-    """Planar (shoelace) area of a ring bag in km², holes subtracted by the even-odd rule."""
-    def ring_area(ring):
+    """Planar (shoelace) area of a ring bag in km². Rings are summed with their *signed* area, so a hole
+    wound opposite to its outer ring (the GeoJSON/RFC 7946 convention) subtracts; the result is the
+    absolute total. Rings all wound the same way would add — wind holes in reverse, as RFC 7946 requires."""
+    def signed_area(ring):
         s = 0.0
         for (x0, y0), (x1, y1) in zip(ring, ring[1:]):
             s += x0 * y1 - x1 * y0
-        return abs(s) / 2.0
-    return sum(ring_area(r) for r in rings if len(r) >= 3)
+        return s / 2.0
+    return abs(sum(signed_area(r) for r in rings if len(r) >= 3))

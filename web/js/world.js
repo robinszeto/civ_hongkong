@@ -277,9 +277,11 @@ function seaRGB(w, i) {
 export function lensScale(lens) {
   const [d0, d1] = lens.domain;
   if (lens.scale === "log") {
+    if (!(d0 > 0) || !(d1 > 0) || d0 === d1) return () => 0.5; // degenerate domain: flat mid-ramp, never NaN
     const l0 = Math.log(d0), l1 = Math.log(d1);
     return (v) => (Math.log(Math.max(v, 1e-9)) - l0) / (l1 - l0);
   }
+  if (d0 === d1) return () => 0.5;
   return (v) => (v - d0) / (d1 - d0);
 }
 
@@ -303,7 +305,7 @@ export function applyLens(w, lens, band = null) {
       }
       const v = lens.values[i];
       const tv = v == null ? null : t(v);
-      let c = tv == null ? NO_DATA : rampColor(stops, tv);
+      let c = tv == null || Number.isNaN(tv) ? NO_DATA : rampColor(stops, tv);
       if (band && (tv == null || tv < band[0] || tv > band[1])) {
         // Out of band: mostly grey, pushed toward a cool slate so it recedes like fog rather than turning muddy.
         c = mix(desaturate(c, 0.92), DIM_RGB, 0.66);

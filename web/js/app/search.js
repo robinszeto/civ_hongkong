@@ -102,7 +102,8 @@ export function initSearch(opts) {
     input.removeAttribute("aria-activedescendant");
   }
 
-  input.addEventListener("input", () => {
+  input.addEventListener("input", (e) => {
+    if (e.isComposing) return; // don't query half-typed romanisation while the IME is composing
     results = query(input.value);
     sel = results.length ? 0 : -1;
     render();
@@ -115,6 +116,9 @@ export function initSearch(opts) {
     }
   });
   input.addEventListener("keydown", (e) => {
+    // While an IME is composing (typing Chinese), Enter/Arrows/Escape belong to the composition: committing
+    // a conversion must not select a search result, and arrows must page candidates, not move our selection.
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (!results.length) return;

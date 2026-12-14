@@ -19,7 +19,9 @@ export const css = (c, a = 1) =>
   a >= 1 ? `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})` : `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
 
 export function rampColor(stops, t) {
-  t = Math.min(1, Math.max(0, t));
+  if (!stops || !stops.length) return [128, 128, 128];
+  if (stops.length === 1) return stops[0]; // a one-stop ramp is a flat colour; f = t*0 → k = -1 would crash
+  t = Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0; // NaN (degenerate domain) → first stop, never stops[NaN]
   const f = t * (stops.length - 1);
   const k = Math.min(stops.length - 2, Math.floor(f));
   return mix(stops[k], stops[k + 1], f - k);

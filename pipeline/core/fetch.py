@@ -82,7 +82,7 @@ def manifest_path(source_id: str) -> Path:
 
 def read_manifest(source_id: str) -> dict:
     p = manifest_path(source_id)
-    return json.loads(p.read_text()) if p.exists() else {}
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
 
 
 def _fetch_to(url: str, tmp: Path, timeout: int, headers: dict | None, expect_binary: bool,

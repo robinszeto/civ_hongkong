@@ -58,7 +58,7 @@ def _owner(v: str):
 
 def plant_fuel(asset_type: str, tech: str, fuel: str):
     """Map a GIPT unit (asset-type, tech-type, fuel) to our fuel id."""
-    a, t, f = asset_type.strip().lower(), tech.strip().lower(), fuel.strip().lower()
+    a, t, f = (asset_type or "").strip().lower(), (tech or "").strip().lower(), (fuel or "").strip().lower()
     if a == "coal":
         return "coal"
     if a == "oil/gas":
@@ -121,6 +121,11 @@ class HkEnergy(Source):
 
     def process(self) -> dict:
         local = self._local()
+        if not (self.raw_dir / local).exists():
+            # _local() re-reads the cached config.js, which can name a newer release than the CSV that
+            # was actually downloaded (e.g. config refreshed but the CSV fetch failed): fail with a fix.
+            raise FileNotFoundError(f"hk_energy: {local} not cached (config.js names a newer release); "
+                                    f"run: uv run python -m pipeline fetch hk_energy")
         files = [local]
         cfg = self.raw_dir / "gem" / f"config_{TRACKER}.js"
         if cfg.exists():
@@ -129,10 +134,11 @@ class HkEnergy(Source):
         n_hk = 0
         with open(self.raw_dir / local, encoding="utf-8", newline="") as fh:
             for r in csv.DictReader(fh):
-                if r.get("country-area1") != AREA or r.get("status", "").strip().lower() != "operating":
+                # DictReader fills short rows with None, so .get(key, "") is not enough — coerce to ""
+                if r.get("country-area1") != AREA or (r.get("status") or "").strip().lower() != "operating":
                     continue
                 n_hk += 1
-                fuel = plant_fuel(r.get("asset-type", ""), r.get("tech-type", ""), r.get("fuel", ""))
+                fuel = plant_fuel(r.get("asset-type"), r.get("tech-type"), r.get("fuel"))
                 lat, lon = _num(r.get("Latitude")), _num(r.get("Longitude"))
                 if fuel is None or lat is None or lon is None:
                     continue

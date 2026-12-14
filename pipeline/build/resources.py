@@ -131,7 +131,7 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
     p = Path(web_dir) / "resources.json"
     if not p.exists():
         return [("NOTE", "resources.json missing (run: uv run python -m pipeline build resources)")]
-    res = json.loads(p.read_text())
+    res = json.loads(p.read_text(encoding="utf-8"))
     items = res.get("items") or []
     if not items:
         return [("NOTE", "resources.json has no items")]

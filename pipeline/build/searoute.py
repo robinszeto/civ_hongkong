@@ -263,8 +263,10 @@ class WaterRouter:
             return None
         start_cell, end_cell = end
         if start_cell == end_cell:
-            # A crossing narrower than one hex: keep the original only if it is already all water.
-            return self._quantize(clipped) if self._polyline_water(clipped) else None
+            # A crossing narrower than one hex: keep the original only if it is all water — and still water
+            # after quantising, since rounding moves each vertex up to quantum/2 and can clip a land corner.
+            q = self._quantize(clipped)
+            return q if self._polyline_water(q) else None
         cells = self._astar(start_cell, end_cell)
         if cells is None:
             return None

@@ -6,7 +6,7 @@ clipped to the 18 districts, Douglas–Peucker at 0.2 km) are projected to map k
 line onto the 0.5 km hex grid (interchanges, dual carriageways and curving harbour crossings survive). A
 stretch is emitted as the extra "crossing" class/tier — drawn dashed — when it is a tunnel or a water span:
 the Transport Department's underground centreline (ELEVATION < 0, joined per segment by proximity, or by
-street name when the geometry does not match) says so, or ≥40% of the stretch's vertices fall on water hexes
+street name when the geometry does not match) says so, or ≥60% of the stretch's vertices fall on water hexes
 (the Tuen Mun – Chek Lap Kok Tunnel, the HK–Zhuhai–Macao Bridge link road, the harbour rail tunnels).
 Flyovers over land stay solid roads; a coastal road that only grazes a seaward hex centre stays solid.
 
@@ -80,7 +80,7 @@ RULES = {
     "roads": "OpenStreetMap 的 highway=motorway／trunk／primary／secondary／tertiary／tertiary_link 線形（Overpass 提取，裁剪到 18 區邊界，"
              "0.2 km 簡化），以折線原形保留（v2，不再柵格化到六角），地圖按級別粗細繪製。"
              "隧道／橋樑以「隧道／橋樑」級虛線示意：識別依據為運輸處道路網（第二代）中線之 ELEVATION（負＝地下、"
-             "正＝高架橋）按街名對應，或四成以上頂點落入水域者。僅作地圖示意。",
+             "正＝高架橋）按街名對應，或六成以上頂點落入水域者。僅作地圖示意。",
     "rail": "OpenStreetMap 的鐵路線形（0.2 km 簡化，折線原形保留），分三級：重型鐵路（railway=rail）、"
             "輕鐵（railway=light_rail，含機場自動旅客捷運系統 APM）、電車（railway=tram）；已排除 service／disused 線路。"
             "海底隧道與橋樑以「隧道／橋樑」級虛線示意。僅作地圖示意。",
@@ -138,9 +138,9 @@ def _road_tolerance(f: dict) -> float | None:
     return 0.4 if f.get("class") in TERTIARY_CLASSES else None
 
 
-# A stretch is a crossing (tunnel / bridge) when it runs over the water between land: five consecutive
-# vertices on water hexes (≈1 km of continuous water), or — for a long open-water span — 60% of its
-# vertices on water. A coastal road whose hex centres merely graze the seaward side keeps solid runs.
+# A stretch is a crossing (tunnel / bridge) when it runs over the water between land: three consecutive
+# vertices on water hexes, or — for a long open-water span — 60% of its vertices on water. A coastal road
+# whose hex centres merely graze the seaward side keeps solid runs.
 WATER_RUN_CROSSING = 3
 WATER_FRAC_CROSSING = 0.6
 WATER_MEDIAN_LANDNB = 1.5  # water hexes with at most ~1 land neighbour on average = open water, not a coast
@@ -573,7 +573,7 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
     p = Path(web_dir) / "infrastructure.json"
     if not p.exists():
         return [("NOTE", "infrastructure.json missing (run: uv run python -m pipeline build infrastructure)")]
-    infra = json.loads(p.read_text())
+    infra = json.loads(p.read_text(encoding="utf-8"))
     if not infra.get("rail"):
         out.append(("FAIL", "infrastructure.json has no rail links (MTR missing?)"))
     else:
@@ -633,7 +633,7 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
         wp = Path(web_dir) / "world.json"
         if wp.exists():
             try:
-                world = json.loads(wp.read_text())
+                world = json.loads(wp.read_text(encoding="utf-8"))
                 g = HexGrid(**world["grid"])
                 water = world["water"]
                 scale = infra.get("coord_scale") or 1

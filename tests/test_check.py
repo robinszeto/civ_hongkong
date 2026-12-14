@@ -250,6 +250,46 @@ class ContractTest(unittest.TestCase):
         self.assertGreater(fails, 0)
 
 
+class CrashRegressionTest(unittest.TestCase):
+    """The validators must report bad data, not crash on it (bugs fixed after the first review)."""
+
+    def test_null_population_warns_without_crashing(self):
+        # check_cities used to sorted() a list mixing None and int -> TypeError
+        data = dataset()
+        data["cities"][0]["population"] = None
+        check.RESULTS.clear()
+        check.check_cities(data["cities"], 20)  # must not raise
+        self.assertTrue(any(lv == "WARN" and "no population" in m for lv, m in check.RESULTS))
+
+    def test_short_world_array_reports_fail_without_crashing(self):
+        # a length FAIL used to fall through into cross-indexing other arrays -> IndexError
+        data = dataset()
+        data["world"]["owner"] = data["world"]["owner"][:10]
+        check.RESULTS.clear()
+        size = check.check_world(data["world"])  # must not raise
+        self.assertEqual(size, 0)
+        self.assertTrue(any(lv == "FAIL" and "owner" in m for lv, m in check.RESULTS))
+
+    def test_null_owner_reports_fail_without_crashing(self):
+        # max(owner) / owner[i] comparisons used to raise TypeError on a null
+        data = dataset()
+        data["world"]["owner"][3] = None
+        check.RESULTS.clear()
+        size = check.check_world(data["world"])  # must not raise
+        self.assertEqual(size, 0)
+        self.assertTrue(any(lv == "FAIL" and "owner" in m for lv, m in check.RESULTS))
+
+    def test_invalid_grid_returns_zero_size(self):
+        # the grid-invalid early return used to return the results list instead of 0,
+        # which made main() do `size - land - foreign` on a list
+        data = dataset()
+        data["world"]["grid"] = {"cols": "x", "rows": 5, "radius": 0.5}
+        check.RESULTS.clear()
+        size = check.check_world(data["world"])
+        self.assertEqual(size, 0)
+        self.assertTrue(any(lv == "FAIL" for lv, _ in check.RESULTS))
+
+
 if __name__ == "__main__":
     unittest.main()
 

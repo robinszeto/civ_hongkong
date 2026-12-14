@@ -139,8 +139,11 @@ def build() -> None:
         tenure_share = ((by_id[c].get("tenure") or {}).get("share") or {}).get("owner")
         owner_occupier[c] = tenure_share / 100 if isinstance(tenure_share, (int, float)) else None
         jobs, employed = by_id[c].get("jobs") or {}, by_id[c].get("employed")
-        if isinstance(employed, (int, float)) and employed > 0:
-            finance_professional[c] = (jobs.get("K", 0) + jobs.get("M", 0)) / employed
+        # a missing BESS section means null, never 0 (the rule yields.py follows for the same table)
+        k, m = jobs.get("K"), jobs.get("M")
+        if isinstance(employed, (int, float)) and employed > 0 \
+                and isinstance(k, (int, float)) and isinstance(m, (int, float)):
+            finance_professional[c] = (k + m) / employed
         else:
             finance_professional[c] = None
 
@@ -233,11 +236,11 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
     if not p.exists():
         return [("NOTE", "lenses.json missing (run: uv run python -m pipeline build lenses)")]
     try:
-        doc = json.loads(p.read_text())
+        doc = json.loads(p.read_text(encoding="utf-8"))
         wp = Path(web_dir) / "world.json"
         size = 0
         if wp.exists():
-            g = json.loads(wp.read_text()).get("grid") or {}
+            g = json.loads(wp.read_text(encoding="utf-8")).get("grid") or {}
             size = int(g.get("cols", 0)) * int(g.get("rows", 0))
         lenses = doc.get("lenses") or []
         if len(lenses) < 2:

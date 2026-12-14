@@ -36,7 +36,7 @@ class Locator:
         self.codes = list(world["states"])  # district code per owner index
         if cities is None:
             path = WEB_DATA / "cities.json"
-            cities = json.loads(path.read_text()) if path.exists() else []
+            cities = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
         self.cities = {c["id"]: c for c in cities}
 
     # --- cells --------------------------------------------------------------------------------------------

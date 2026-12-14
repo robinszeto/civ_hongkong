@@ -500,11 +500,13 @@ function paintBanner(ctx, ox, oy, W, m, L, col, { selected, showYields, ptr = nu
 
 // --- sprite cache ---------------------------------------------------------------------------------------------------
 
-/** Forget every measured layout and painted sprite (main.js calls it once the web font has loaded). */
+/** Forget every measured layout and painted sprite (main.js calls it once the web font has loaded, and the
+ * time slider calls it after mutating city sizes in place — the order cache keys on the array identity). */
 export function clearBannerCaches() {
   metrics.clear();
   tabWidths.clear();
   sprites.clear();
+  orders = new WeakMap();
 }
 
 const SPRITE_MAX = 500;
@@ -565,8 +567,9 @@ function badgeFor(badges, city) {
 }
 
 /** Population floor for a hex radius in screen px: national view shows the big metros, close zoom everything. */
-// Cities by display size (population, else 2020 census; world.js sizePop), unknown last. Cached per array.
-const orders = new WeakMap();
+// Cities by display size (population, else 2020 census; world.js sizePop), unknown last. Cached per array;
+// replaced wholesale by clearBannerCaches() when the timeline mutates the city sizes in place.
+let orders = new WeakMap();
 function bannerOrder(cities) {
   let o = orders.get(cities);
   if (!o) {
