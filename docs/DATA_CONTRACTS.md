@@ -8,7 +8,7 @@
 >   沒有南海諸島附圖、斷續線、島嶼標注（world.json 無 `inset`/`dash_line`/`islands` 鍵）。
 > * **Id**：分區＝官方一字母區議會分區代號（A–T，無 I/O；沿用 legacy 鍵名 `fips`/`state`/`cbsa`）；
 >   **沒有县級**（world.json 無 `county`/`counties`；站點 `county` 一律 null）。金額單位為**港元（HKD）**。
-> * **檔案**：world, cities, nation, states（即時加載）, resources, infrastructure, wonders, sources, lenses。
+> * **檔案**：world, cities, nation, states（即時加載）, resources, infrastructure, wonders, services, sources, lenses。
 >   仍不發布 counties.json / citizens.json / districts.json / trade.json / military.json / disasters.json，
 >   瀏覽器不請求它們。
 
@@ -211,12 +211,12 @@
   特別注明者除外。`x`、`y`＝地圖公里。`county` 恒 null；`cbsa`＝cities.json 的分區代號；`state`＝分區代號。
 * 金額為**港元**；占比為 0..1 小数；`null`＝未知，从不為 0。
 * 選取規則以文字發布在檔案内（`rule`/`rules`），供 UI 与百科引用。
-* **加載**（瀏覽器）：`infrastructure` 与 `wonders` 在首幀後立即加載（各保持 **< ~350 kB**；infrastructure 加入第五級
-  tertiary／tertiary_link 後約 334 kB——該級以 0.4 km 簡化以控制體積，仍屬單檔即時加載）。
+* **加載**（瀏覽器）：`infrastructure`、`wonders` 与 `services` 在首幀後立即加載（各保持 **< ~400 kB**；
+  infrastructure 加入第五級 tertiary／tertiary_link 後約 378 kB——該級以 0.4 km 簡化以控制體積）。
 
 ### infrastructure.json（即時加載）
 
-地塊改良（HK，HK_PLAN §5.5）：铁路与道路柵格化到六邊形連線（無折線），加上機場与港口站點。
+地塊改良（HK，HK_PLAN §5.5）：铁路与道路以折線原形保留（v2），加上機場、港口、渡輪與邊境管制站站點。
 由 `pipeline/build/infrastructure.py` 从 `hk_osm`（OpenStreetMap via Overpass，ODbL，裁剪到區界）生成。
 
 ```jsonc
@@ -311,7 +311,40 @@
 * 數個奇觀可共享同一格；讀者不應假设一格一奇觀。
 * `cells`：公園的陸地＋水域格（供「保護地」暈线層）；大學為 null。
 
-## sources.json
+## services.json（即時加載）
+
+由 `pipeline/build/services.py` 从 `hk_services` interim（醫院管理局、衞生署、消防處、香港警務處的
+data.gov.hk／CSDI 官方名冊）生成，用 `locate.Locator` 定位。版本 **1**（HK）。
+
+```jsonc
+{
+  "version": 1,
+  "vintage": "data.gov.hk 官方名冊（醫院管理局、衞生署、消防處、香港警務處）",
+  "sources": ["hk_services"],
+  "rules": {"hospital": "…", "fire_station": "…", "police_station": "…"},
+  "notes": {"hospital": "官方沒有逐間醫院的急症室／病床／人手…", "fire_station": "…", "police_station": "…"},
+  "types": [{"id": "hospital", "name": "醫院", "name_en": "Hospital", "icon": "fac-hospital",
+             "color": "#b43a3a", "description": "…"}],
+  "items": [{"id": "hospital-1", "type": "hospital", "name": "瑪麗醫院", "name_en": "Queen Mary Hospital",
+             "address": "香港薄扶林道102號", "address_en": "102 Pok Fu Lam Road",
+             "operator": "醫院管理局（香港島醫院聯網）", "operator_en": "Hospital Authority (Hong Kong Island Cluster)",
+             "telephone": null, "beds": null, "ae": true,
+             "x": …, "y": …, "cell": …, "county": null, "cbsa": "A", "state": "A", "source": "ha"}],
+  "counts": {"hospital": 53, "fire_station": 85, "police_station": 38},
+  "states": {"A": {"hospital": 4, "fire_station": 2, "police_station": 2}}   // 每區各類數量
+}
+```
+
+* **hospital**：醫院管理局《醫院／機構目錄》中名稱含「醫院」／Hospital 的醫院（39），加衞生署持牌私營醫院（14）；
+  不包括診所、日間醫療中心、護養院及輸血服務中心。`ae` 為官方急症室標記（私營醫院為 null）；`beds` 只在私營
+  醫院名單有提供。
+* **fire_station**：消防處消防局（85）；剔除滅火輪消防局、海上救援局、滅火輪基地及舊大澳消防局。
+* **police_station**：警務處區／分區警署（38）；剔除兩個 sub-division（赤柱、山頂）。
+* 座標取官方 WGS-84；機場東消防局與深圳灣消防局落在 500 米土地覆蓋判為水域的格，仍按官方座標放置（`state`
+  可能為 null）。同一類別、同名、250 米內只保留一筆。
+* 公開名冊沒有逐站的人手、消防車、警力或回應時間，因此不顯示（缺席，不是 0）。
+
+
 
 清單：`{id, title, publisher, homepage, license, description, used_for, vintage, files: [{file, url, retrieved,
 sha256, bytes}], used_by}`。只列地图實際使用的 sources（builder REQUIRES 它，或它有 processed interim）；
@@ -337,7 +370,7 @@ API（静态層注冊、hover/click、地圖開關、URL hash、可選狀態与�
 `docs/DATA_CONTRACTS.md`（chinaciv 版）§「瀏覽器扩展 API」；hkciv 的差異：
 
 * 層 id：`rail`（三級）、`roads`（四級）、`ferries`（渡輪航線）、`hubs`、`border`（邊境管制站）、
-  `wonders`（＋`protected` 暈线、`plates` 牌子）。
+  `hospitals`、`fire_stations`、`police_stations`、`wonders`（＋`protected` 暈线、`plates` 牌子）。
 * `MOTIF_BY_WORD`（ext/layers/model.js）按繁中名稱匹配奇觀母題（郊野公園→forest、海岸公園→coast、地質公園→canyon）。
 * URL：`#city=<分區代號>&view=city` 打開某區的城市界面；`#state=<分區代號或名稱>`。
 

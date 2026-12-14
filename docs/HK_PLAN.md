@@ -11,7 +11,8 @@
 - **第一階段包含**：地形（地政總署 5 米 DTM）、海洋深度（GEBCO 15 角秒）、土地覆蓋（MODIS）、18 個區議會分區（著色＋旗標＋面板）、
   人口／面積／密度／扶養比（政府統計處）、就業與行業結構（業務機構統計）、2021 年人口普查檔案、
   全港 GDP 與三次產業、铁路／道路／机场／港口（OpenStreetMap）、渡輪航線與八個陸路邊境管制站、
-  人口／就業密度透鏡、2002–2025 人口與 GDP 時間滑桿、发电廠（GEM）、郊野公園体系与大學（OSM＋教資會）、百科、分享與導航。
+  人口／就業密度透鏡、2002–2025 人口與 GDP 時間滑桿、醫院／消防局／警署（data.gov.hk 官方名冊）、
+  发电廠（GEM）、郊野公園体系与大學（OSM＋教資會）、百科、分享與導航。
 - **第一階段不包含**（见 §7 第二階段設想）：分區 GDP（官方不發布）、TPU／選區邊界、古跡／歷史建築（AMO 档案在 CSDI
   門户後，無開放下載 API）、紅樹林／魚類養殖區邊界（同上）、樓價／租金與交通流量透鏡（無開放區級數據）。
 
@@ -88,6 +89,7 @@ states     → states.json            （18 區，world 順序；label、land、
 infrastructure → infrastructure.json（铁路/道路連結、机场、港口）
 resources  → resources.json         （发电廠；summary 按分區）
 wonders    → wonders.json           （郊野公園体系＋大學；parks 带 cells 供保護地暈线）
+services   → services.json          （醫院、消防局、警署的官方名冊站點）
 lenses     → lenses.json            （人口密度、就業密度；逐格值，套用分區數字）
 catalog    → sources.json           （引用清單：url、sha256、bytes、retrieved）
 ```
@@ -101,8 +103,9 @@ catalog    → sources.json           （引用清單：url、sha256、bytes、r
 - 原生 ES 模組＋Canvas 2D，無框架、無 npm、無构建步驟（沿用 usaciv/chinaciv 架構）。
 - **繁體中文**（zh-HK）：全部界面文字、百科、面板为繁體；字體 Noto Serif TC（離線退回系統宋體）。
 - 移除：render/china.js（附圖／斷續線）、minimap 附圖塊、terrain.js 的中國地理規則（黃土高原／盆地／pivot 田）。
-- 保留并改造：城市界面（分區档案、就業結構、交通与奇觀、比較）、圖層開關（铁路/道路/港口机场/奇觀）、
-  全港報告（yieldReport：分區排行榜）、百科（關於本圖／地圖說明／產出／分區／地形／資源／地塊改良／透鏡／奇觀／數據來源）。
+- 保留并改造：城市界面（分區档案、就業結構、交通与奇觀、比較）、圖層開關（铁路/道路/渡輪/港口机场/邊境/
+  醫院/消防局/警署/奇觀）、
+  全港報告（yieldReport：分區排行榜）、百科（關於本圖／地圖說明／產出／分區／地形／資源／地塊改良／透鏡／公共服務／奇觀／數據來源）。
 - 邊境符号：沿用 chinaciv 的「國界」線型，標籤改为「邊境」；區界＝分區著色分界（stateLines）。
 - 数字格式：萬／億；貨幣 HK$（nation.currency = "HKD"）；人口＝compact()。
 
@@ -116,7 +119,8 @@ catalog    → sources.json           （引用清單：url、sha256、bytes、r
 - 顧問儀表板（usaciv advisors）的中文版。
 
 已完成並移出本清單：分區人口密度／就業密度透鏡（`build/lenses.py`）、2002–2025 人口與 2000–2025 GDP
-時間滑桿（`ui/timeline.js`）、渡輪航線與八個邊境管制站（`infrastructure.json` 的 `ferries`／`border_control`）。
+時間滑桿（`ui/timeline.js`）、渡輪航線與八個邊境管制站（`infrastructure.json` 的 `ferries`／`border_control`）、
+醫院／消防局／警署三個官方名冊圖層（`build/services.py`）。
 
 ## 8. 决策日志（選錄）
 
@@ -136,3 +140,7 @@ catalog    → sources.json           （引用清單：url、sha256、bytes、r
    舊查詢令 8 條市區綫完全沒有線形（98 個車站中 47 個腳下無軌）。同時 `_merge_chains` 改取
    「最長的**有名**路段」命名，避免一條長無名路段令整條鏈失去綫名；`tools/verify_rail.py` 與
    `infrastructure.check()` 加入「每條綫的車站都在綫上、98 個車站都在軌道上」的回歸檢查。
+10. **2026-12-14**：醫院、消防局與警署改用官方名冊，不用 OSM——醫院管理局與衞生署直接提供 JSON／CSV，
+    消防處與警務處的 data.gov.hk 資源雖然只列 CSDI 門户，但其 ArcGIS REST 服務
+    （`portal.csdi.gov.hk/server/rest/...`）可無密鑰查詢，且帶官方座標；OSM 只作後備。
+    消防剔除滅火輪／海上救援局，警署剔除兩個 sub-division，符合「主要設施」的口徑。

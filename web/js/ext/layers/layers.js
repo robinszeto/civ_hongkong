@@ -1,14 +1,16 @@
 // Static map layers for the map art, as factories over a model (model.js) and a switch state, so the app
 // (index.js) and the art gallery (web/dev/gallery.js) draw exactly the same thing.
 //
-//   makeLayers(model, on, {tips}) → [layer, …]   on = {roads, rail, ferries, border, hubs, wonders} (booleans, read live)
+//   makeLayers(model, on, {tips}) → [layer, …]   on = {roads, rail, ferries, border, hubs, hospitals,
+//   fire_stations, police_stations, wonders} (booleans, read live)
 //
 // z slots (render/map.js Z): roads 55 and rail 56 (above rivers and borders, under city tiles), ferry routes 58,
-// protected land 57 (國家公園 hatching on hexes), ports & airports 65, border posts 66, wonders 67 (above city tiles,
-// under the fog), name plates 68 (clear of city banners and City View plaques). Everything is drawn into the cached
-// static map; nothing animates.
+// protected land 57 (國家公園 hatching on hexes), public services 64, ports & airports 65, border posts 66,
+// wonders 67 (above city tiles, under the fog), name plates 68 (clear of city banners and City View plaques).
+// Everything is drawn into the cached static map; nothing animates.
 import { drawRoads, drawRail, drawFerries, drawPort, drawAirport, drawBorderPost,
          ROAD_MIN_RPX, RAIL_MIN_RPX, FERRY_MIN_RPX } from "../../render/art/improvements.js";
+import { drawHospital, drawFireStation, drawPoliceStation } from "../../render/art/services.js";
 import { drawProtected, drawWonder, drawPlaque } from "../../render/art/sites.js";
 import { visibleSites, siteSize, hitSites } from "./model.js";
 import { esc } from "../../format.js";
@@ -98,10 +100,29 @@ export function makeLayers(model, on, { tips = {}, app = null } = {}) {
     hit: (x, y, Rpx) => hitSites(border.list(Rpx), x, y, Rpx, grid()),
     tooltip: (it) => moved(it, tips.border?.(it.data, m) ?? null),
   };
+  // Public services: one layer per type, so 醫院 / 消防局 / 警署 each have their own switch. Sites share the
+  // placement/decluttering machinery (model.js) and are drawn as small painted buildings.
+  const serviceLayer = (id, stype, paint) => {
+    const layer = {
+      id, z: 64, minRpx: 0,
+      visible: () => !!on[id] && m.services.some((s) => s.stype === stype),
+      sig: ver,
+      list: (Rpx) => visibleSites(m, id, m.services.filter((s) => s.stype === stype), Rpx),
+      draw(ctx, vp, w, o) {
+        drawSites(ctx, vp, o, layer.list(o.Rpx), (it, size) => paint(ctx, it.x, it.y, size));
+      },
+      warm(ctx, vp, w, o) { layer.draw(ctx, vp, w, o); },
+      hit: (x, y, Rpx) => hitSites(layer.list(Rpx), x, y, Rpx, grid()),
+      tooltip: (it) => moved(it, tips.service?.(it.data, m) ?? null),
+    };
+    return layer;
+  };
+  const hospitals = serviceLayer("hospitals", "hospital", drawHospital);
+  const fireStations = serviceLayer("fire_stations", "fire_station", drawFireStation);
+  const policeStations = serviceLayer("police_stations", "police_station", drawPoliceStation);
   const protectedLand = {
     id: "protected", z: 57, minRpx: 3,
-    visible: () => !!on.wonders && m.parks.length > 0,
-    sig: ver,
+    visible: () => !!on.wonders && m.parks.length > 0,    sig: ver,
     draw(ctx, vp, w, o) {
       if (o.lens) return; // a lens owns the hex colours
       drawProtected(ctx, m.parks, vp, o);
@@ -213,5 +234,5 @@ export function makeLayers(model, on, { tips = {}, app = null } = {}) {
     o.world();
   }
 
-  return [roads, rail, ferries, protectedLand, hubs, border, wonders, plates];
+  return [roads, rail, ferries, protectedLand, hubs, border, hospitals, fireStations, policeStations, wonders, plates];
 }

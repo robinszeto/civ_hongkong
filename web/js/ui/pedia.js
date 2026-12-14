@@ -28,7 +28,7 @@ const fmtNum = (v) => (Number.isFinite(v) ? v.toLocaleString("zh-HK") : "–");
 
 /**
  * data: {world, nation, lenses, sources, w, resources, states, getData(name) → app.data[name] (infrastructure,
- * wonders: loaded after the first frame, so read when a page opens)}
+ * wonders, services: loaded after the first frame, so read when a page opens)}
  */
 export function initPedia(data) {
   const modal = document.getElementById("pedia");
@@ -173,6 +173,23 @@ export function initPedia(data) {
         <p class="muted">${(inf.airports || []).length} 個機場 · ${(inf.ports || []).length} 個港口${inf.vintage ? ` · ${esc(typeof inf.vintage === "string" ? inf.vintage : Object.values(inf.vintage).join("；"))}` : ""}</p>
         ${(inf.sources || []).length ? `<p class="muted">來源：${inf.sources.map((id) => esc(srcName(id))).join("、")}</p>` : ""}`
         : `<p class="muted">交通數據（infrastructure.json）尚未加載或未構建。</p>`}`;
+    }],
+    services: ["公共服務", () => {
+      const sv = later("services");
+      const counts = sv?.counts || {};
+      const types = sv?.types || [];
+      const rules = sv?.rules || {};
+      const notes = sv?.notes || {};
+      return `
+      ${h2("i-health", "🏥", "公共服務")}
+      <p>醫院、消防局與警署取政府部門的官方名冊，而不是憑印象挑選：醫院來自醫院管理局及衞生署，
+      消防局來自消防處，警署來自香港警務處；名稱、地址與座標均為官方發布。</p>
+      ${sv ? `<table>${types.map((t) => `<tr>
+        <td class="nm"><b>${esc(t.name)}</b><br><span class="muted">${counts[t.id] || 0} 處</span></td>
+        <td>${esc(t.description || "")}<br><span class="muted">選取規則：${esc(rules[t.id] || "")}</span><br>
+        <span class="muted">${esc(notes[t.id] || "")}</span></td></tr>`).join("")}</table>
+        <p class="muted">${esc(sv.vintage || "")}${(sv.sources || []).length ? ` · 來源：${sv.sources.map((id) => esc(srcName(id))).join("、")}` : ""}</p>`
+        : `<p class="muted">公共服務數據（services.json）尚未加載或未構建。</p>`}`;
     }],
     wonders: ["奇觀", () => {
       const won = later("wonders");

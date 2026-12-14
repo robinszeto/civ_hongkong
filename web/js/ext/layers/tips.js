@@ -68,6 +68,21 @@ export const tips = {
     lines.push(muted("位置取自 OpenStreetMap 的管制站地物中心；政府沒有分管制站的開放出入境人次序列，因此不顯示數字。"));
     return lines.join("<br>");
   },
+  service(s, m) {
+    const type = { hospital: "醫院", fire_station: "消防局", police_station: "警署" }[s.type] || "公共設施";
+    const where = provinceName(m, s.state);
+    const lines = [`<b>${esc(s.name)}</b> ${muted(esc([type, where].filter(Boolean).join(" · ")))}`];
+    if (s.address) lines.push(esc(s.address));
+    if (s.operator) lines.push(muted(esc(s.operator)));
+    const bits = [];
+    if (s.telephone) bits.push(`電話 ${esc(s.telephone)}`);
+    if (s.beds != null) bits.push(`病床 ${int(s.beds)} 張`);
+    if (s.ae === true) bits.push("設急症室");
+    else if (s.ae === false) bits.push("不設急症室");
+    if (bits.length) lines.push(bits.join(" · "));
+    lines.push(muted("官方名冊位置；不含醫療人手、消防車、警力或回應時間。"));
+    return lines.join("<br>");
+  },
   wonder(x, m) {
     const k = WONDER_KIND_NAME[x.kind] || WONDER_KINDS[x.kind]?.name || "奇觀";
     const rule = m.data.wonders?.rules?.find((r) => r.id === x.rule);

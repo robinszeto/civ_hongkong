@@ -84,6 +84,20 @@ export const SITE_RULES = {
     minRpx: () => 3,
     size: (_rank, Rpx) => clamp(Rpx * 0.82, 11, 34),
   },
+  service: {
+    hospital: {
+      minRpx: () => 4.5,
+      size: (_rank, Rpx) => clamp(Rpx * 0.95, 13, 42),
+    },
+    fire_station: {
+      minRpx: () => 10,
+      size: (_rank, Rpx) => clamp(Rpx * 0.78, 12, 34),
+    },
+    police_station: {
+      minRpx: () => 10,
+      size: (_rank, Rpx) => clamp(Rpx * 0.78, 12, 34),
+    },
+  },
   fort: {
     minRpx: (f) => (f.tier === "major" ? 8 : f.tier === "base" ? 22 : 40),
     size: (tier, Rpx) => clamp(Rpx * (tier === "major" ? 1.0 : tier === "base" ? 0.8 : 0.62), 12, tier === "major" ? 66 : 52),
@@ -98,6 +112,7 @@ export function createModel(w) {
   const m = {
     w, version: 0, data: {},
     net: null, ports: [], airports: [], installations: [], ranges: [], parks: [], wonders: [], routes: [], borders: [],
+    services: [],
     rangeById: new Map(),
     _vis: new Map(),
   };
@@ -116,6 +131,13 @@ export function createModel(w) {
       m.borders = (data?.border_control || []).filter(okCell(w)).map((b, k) => ({
         kind: "border", data: b, cell: b.cell, prio: 350 + k, minRpx: SITE_RULES.border.minRpx(),
         pref: towards(w, b, 90),
+      }));
+    } else if (name === "services") {
+      m.services = (data?.items || []).filter(okCell(w)).map((s, k) => ({
+        kind: "service", stype: s.type, data: s, cell: s.cell,
+        prio: (s.type === "hospital" ? 500 : s.type === "fire_station" ? 520 : 540) + k * 0.01,
+        minRpx: SITE_RULES.service[s.type]?.minRpx() ?? 10,
+        pref: towards(w, s, 90),
       }));
     } else if (name === "wonders") {
       m.wonders = (data?.wonders || []).filter(okCell(w)).map((x, k) => ({
@@ -221,7 +243,7 @@ function chooseCell(m, it, blocked, load) {
 function place(m) {
   const { grid } = m.w;
   const R = grid.R;
-  const all = [...m.borders, ...m.wonders, ...m.installations, ...m.ports, ...m.airports].sort((a, b) => a.prio - b.prio);
+  const all = [...m.borders, ...m.services, ...m.wonders, ...m.installations, ...m.ports, ...m.airports].sort((a, b) => a.prio - b.prio);
   const res = m.w.resources?.byCell;
   const blocked = blockedCells(m.w);
   const load = new Map(); // drawCell → sites so far
@@ -266,6 +288,10 @@ export function siteSize(it, Rpx) {
   if (it.kind === "port") return k * SITE_RULES.port.size(it.tier, Rpx);
   if (it.kind === "airport") return k * SITE_RULES.airport.size(it.tier, Rpx);
   if (it.kind === "border") return k * SITE_RULES.border.size(it.data?.rank, Rpx);
+  if (it.kind === "service") {
+    const rule = SITE_RULES.service[it.stype];
+    return k * (rule ? rule.size(it.data?.rank, Rpx) : SITE_RULES.wonder.size(it.data?.rank || 99, Rpx));
+  }
   if (it.kind === "fort") return k * SITE_RULES.fort.size(it.tier, Rpx);
   return k * SITE_RULES.wonder.size(it.data.rank || 99, Rpx);
 }
