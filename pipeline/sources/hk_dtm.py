@@ -13,7 +13,9 @@ Water and open sea are coded **0**; the header's NODATA value (-9999) is not use
 The hex grid is 500 m, so every 20th cell (100 m) is sampled: ~65 samples per hex, against ~29 from the
 150 m SRTM sample this replaces. Cells are transformed from HK 1980 Grid to WGS 84 (core/hk80.py) because
 every other source and the map itself are WGS 84 lon/lat. Only land (value > 0) is emitted; sea depth comes
-from the GEBCO source. Output is the parallel-array shape the world builder reads: {lat: [], lon: [], alt: []}.
+from the GEBCO source. Each sample also carries a hillshade of its local 5 m gradient (core/geo.hillshade),
+which the world builder averages per hex. Output is the parallel-array shape the world builder reads:
+{lat: [], lon: [], alt: [], shade: []}.
 
 Why the DTM replaced SRTM (docs/TERRAIN_SOURCES.md): a Hong Kong government source, ±5 m rather than
 SRTM's ~±16 m, 5 m rather than 30 m cells, and no voids. Verified against the official height of Tai Mo
@@ -23,6 +25,7 @@ Shan: the peak reads 958 m (official 957 m).
 from __future__ import annotations
 
 import io
+import math
 import zipfile
 
 from ..core.hk80 import hk80_to_wgs84, wgs84_to_hk80
@@ -71,37 +74,73 @@ def window(hdr: dict) -> tuple[int, int, int, int]:
     return row0, row1, col0, col1
 
 
-def read_samples(f, hdr: dict, stride: int = STRIDE) -> tuple[list[float], list[float], list[int]]:
-    """Land samples from an open ASCII grid: (lat, lon, alt) over the map frame every `stride` cells.
+def read_samples(f, hdr: dict, stride: int = STRIDE) -> tuple[list[float], list[float], list[int], list[int], list[int]]:
+    """Land samples from an open ASCII grid over the map frame: (lat, lon, alt, slope, aspect).
 
-    Sea and reservoir surfaces are coded 0 and are skipped (depth comes from GEBCO); so is the header's
-    NODATA value, which Lands Department does not actually use.
+    Sea and reservoir surfaces are coded 0 and are skipped (depth comes from the sea source); so is the header's
+    NODATA value. `slope` (m/km) and `aspect` (degrees clockwise from north, the uphill direction) are the local
+    gradient of the 5 m raster at that cell, taken from the neighbouring samples of the same lattice (100 m apart);
+    the world builder turns the per-hex mean into the hillshade.
     """
     cs = hdr["cellsize"]
     x0, y0 = hdr["xllcorner"], hdr["yllcorner"]
     ytop = y0 + hdr["nrows"] * cs
     row0, row1, col0, col1 = window(hdr)
+    d = stride * cs  # metres between sampled cells
+    cols = list(range(col0, col1, stride))
     lat: list[float] = []
     lon: list[float] = []
     alt: list[int] = []
+    slope: list[int] = []
+    aspect: list[int] = []
+
+    def emit(r: int, prev: list | None, cur: list, nxt: list | None) -> None:
+        northing = ytop - (r + 0.5) * cs
+        for k, c in enumerate(cols):
+            v = int(cur[c])
+            if v <= 0 or v == NODATA:
+                continue
+            west = int(cur[cols[k - 1]]) if k > 0 else v
+            east = int(cur[cols[k + 1]]) if k + 1 < len(cols) else v
+            gx = 1000.0 * (east - west) / (d * (2 if 0 < k < len(cols) - 1 else 1))  # m/km
+            gy = 0.0
+            if prev is not None and nxt is not None:
+                north, south = int(prev[c]), int(nxt[c])
+                if north > 0 and south > 0:
+                    gy = 1000.0 * (north - south) / (2 * d)
+            easting = x0 + (c + 0.5) * cs
+            lo, la = hk80_to_wgs84(easting, northing)
+            lat.append(round(la, 4))
+            lon.append(round(lo, 4))
+            alt.append(v)
+            slope.append(min(2000, round(math.hypot(gx, gy))))
+            aspect.append(round(math.degrees(math.atan2(gx, gy))) % 360)
+
+    rows: list[tuple[int, list]] = []  # sampled rows waiting for their northern / southern neighbours
+    last = -1
+
+    def emit_once(r: int, prev: list | None, cur: list, nxt: list | None) -> None:
+        nonlocal last
+        if r <= last:
+            return
+        emit(r, prev, cur, nxt)
+        last = r
+
     for r in range(row1):
         line = f.readline()
         if r < row0 or (r - row0) % stride:
             continue
         if not line:
             break
-        vals = line.split()
-        northing = ytop - (r + 0.5) * cs
-        for c in range(col0, col1, stride):
-            v = int(vals[c])
-            if v <= 0 or v == NODATA:  # 0 = sea / reservoir surface
-                continue
-            easting = x0 + (c + 0.5) * cs
-            lo, la = hk80_to_wgs84(easting, northing)
-            lat.append(round(la, 4))
-            lon.append(round(lo, 4))
-            alt.append(v)
-    return lat, lon, alt
+        rows.append((r, line.split()))
+        if len(rows) == 2:  # the northernmost sampled row has no neighbour above it
+            emit_once(rows[0][0], None, rows[0][1], rows[1][1])
+        if len(rows) == 3:
+            emit_once(rows[1][0], rows[0][1], rows[1][1], rows[2][1])
+            rows.pop(0)
+    for k, (r, vals) in enumerate(rows):  # the southern edge has no neighbour below it
+        emit_once(r, rows[k - 1][1] if k else None, vals, None)
+    return lat, lon, alt, slope, aspect
 
 
 class HkDtm(Source):
@@ -129,7 +168,7 @@ class HkDtm(Source):
             if len(names) != 1:
                 raise ValueError(f"hk_dtm: expected one .asc in {FILE}, found {names}")
             with zf.open(names[0]) as raw, io.TextIOWrapper(raw, encoding="ascii") as f:
-                lat, lon, alt = read_samples(f, read_header(f))
+                lat, lon, alt, slope, aspect = read_samples(f, read_header(f))
         print(f"    DTM {STRIDE * 5} m grid: {len(lat)} land samples over the frame")
         return {
             "vintage": f"地政總署 DTM 5 米（全港單一柵格），每 {STRIDE} 格取 1（約 {STRIDE * 5} 米）",
@@ -137,4 +176,6 @@ class HkDtm(Source):
             "lat": lat,
             "lon": lon,
             "alt": alt,
+            "slope": slope,
+            "aspect": aspect,
         }

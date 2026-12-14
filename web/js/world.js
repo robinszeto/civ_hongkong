@@ -28,19 +28,39 @@ export function prepareWorld(world, cities, extras = {}) {
   const relief = Array.isArray(world.relief) ? world.relief : (world.terrain || []).map((t) => V1_TERRAIN[t]?.relief || 0);
   const cover = Array.isArray(world.cover) ? world.cover : new Array(n).fill(0);
   const pct = world.pct && typeof world.pct === "object" ? world.pct : null;
+  const depth = Array.isArray(world.depth) ? world.depth : null;
   const tables = resolveTables(world.tables);
 
-  // Hill-shading: light from the north-west, from neighbour elevation differences (m per km).
+  // Hill-shading: light from the north-west. world.json v2 carries the DTM-derived shade per hex (mean slope
+  // along the slope-weighted uphill direction, −100..100); older files fall back to neighbour elevation
+  // differences (m per km). Either way the value is smoothed across neighbouring land hexes so ridges read as a
+  // continuous slope, not 500 m steps.
   const shadeK = new Float32Array(n);
   const e = (j, fallback) => (j < 0 || water[j] ? fallback : elev[j]);
-  for (let i = 0; i < n; i++) {
-    if (water[i]) continue;
-    const z = elev[i];
-    const dzx = e(grid.neighbour(i, 0), z) - e(grid.neighbour(i, 3), z);
-    const north = (e(grid.neighbour(i, 4), z) + e(grid.neighbour(i, 5), z)) / 2;
-    const south = (e(grid.neighbour(i, 1), z) + e(grid.neighbour(i, 2), z)) / 2;
-    const illum = dzx / (2 * grid.W) + (south - north) / (3 * grid.R);
-    shadeK[i] = Math.max(-0.32, Math.min(0.32, illum * 0.03));
+  const SHADE_AMP = 0.45;
+  if (Array.isArray(world.shade)) {
+    for (let i = 0; i < n; i++) {
+      if (water[i]) continue;
+      let sum = world.shade[i], wgt = 1;
+      for (let d = 0; d < 6; d++) {
+        const j = grid.neighbour(i, d);
+        if (j >= 0 && !water[j]) {
+          sum += world.shade[j] * 0.5;
+          wgt += 0.5;
+        }
+      }
+      shadeK[i] = Math.max(-SHADE_AMP, Math.min(SHADE_AMP, (sum / wgt / 100) * SHADE_AMP));
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      if (water[i]) continue;
+      const z = elev[i];
+      const dzx = e(grid.neighbour(i, 0), z) - e(grid.neighbour(i, 3), z);
+      const north = (e(grid.neighbour(i, 4), z) + e(grid.neighbour(i, 5), z)) / 2;
+      const south = (e(grid.neighbour(i, 1), z) + e(grid.neighbour(i, 2), z)) / 2;
+      const illum = dzx / (2 * grid.W) + (south - north) / (3 * grid.R);
+      shadeK[i] = Math.max(-SHADE_AMP, Math.min(SHADE_AMP, illum * 0.03));
+    }
   }
 
   // State colours: greedy graph colouring so neighbours differ.
@@ -107,7 +127,7 @@ export function prepareWorld(world, cities, extras = {}) {
   for (const c of cities) if (c.cell != null && !cityByCell.has(c.cell)) cityByCell.set(c.cell, c);
 
   const prepared = {
-    raw: world, version: v2 ? 2 : 1, grid, water, relief, cover, pct, tables, shadeK, stateColor, bands,
+    raw: world, version: v2 ? 2 : 1, grid, water, relief, cover, pct, depth, tables, shadeK, stateColor, bands,
     stateLines, nationLines, coastLines, foreignCoast, cityByCell,
     // 邊境 (nationPaths) / 未定邊界 (undefinedPaths, always empty in hkciv) as continuous polylines, so a dash
     // pattern runs along the border instead of restarting per edge
@@ -116,7 +136,27 @@ export function prepareWorld(world, cities, extras = {}) {
   };
   prepared.coverRGB = tables.cover.reduce((a, t) => ((a[t.id] = t.color ? parseHex(t.color) : null), a), []);
   prepared.waterRGB = tables.water.reduce((a, t) => ((a[t.id] = t.color ? parseHex(t.color) : null), a), []);
+  prepared.depthRGB = tables.depth.reduce((a, t) => ((a[t.id] = t.color ? parseHex(t.color) : null), a), []);
+  // Depth averaged with the sea neighbours before it becomes a colour: the hex mean alone leaves 500 m facets
+  // where the bathymetry steps, and the ramp is steep enough (10 m per band) to show them.
+  if (depth) {
+    const seaDepth = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      if (!water[i]) continue;
+      let sum = 2 * -elev[i], wgt = 2;
+      for (let d = 0; d < 6; d++) {
+        const j = grid.neighbour(i, d);
+        if (j >= 0 && water[j] && water[j] !== 3) {
+          sum += -elev[j];
+          wgt += 1;
+        }
+      }
+      seaDepth[i] = Math.max(0, sum / wgt);
+    }
+    prepared.seaDepth = seaDepth;
+  }
   prepared.terrainColors = terrainColors(prepared);
+  prepared.seaCanvas = buildSeaCanvas(prepared);
   prepared.stateLabels = computeStateLabels(prepared);
   prepared.resources = prepareResources(extras.resources);
   return prepared;
@@ -158,6 +198,8 @@ function terrainRGB(w, i) {
   const { elev, owner } = w.raw;
   const wt = w.water[i];
   if (wt) {
+    const sea = wt === 1 || wt === 2 ? seaRGB(w, i) : null;  // GEBCO depth → band ramp (lakes keep their colour)
+    if (sea) return sea;
     const base = w.waterRGB[wt] || w.waterRGB[1];
     if (wt === 1) return mix(base, OCEAN_DEEP, Math.min(1, Math.max(0, -elev[i] / 4000)));
     if (wt === 2) return shade(base, Math.max(-0.08, Math.min(0.06, (elev[i] + 100) / 1500)));
@@ -179,6 +221,58 @@ export function terrainColors(w) {
 
 const NO_DATA = parseHex("#55534d");
 const DIM_RGB = [36, 42, 52];
+
+/**
+ * Sea colour field for the depth ramp, baked once per world: every sea hex paints a soft radial blob of its
+ * colour and the overlapping blobs blend into a continuous bathymetry tint. Flat per-hex fills would show the
+ * 500 m lattice wherever the depth steps, and the ramp is deliberately steep enough to show those steps.
+ * Returns null when the file has no depth data (older files keep the flat water colours).
+ */
+function buildSeaCanvas(w) {
+  if (!w.depth || !w.depthRGB || typeof document === "undefined") return null;
+  const { grid } = w;
+  const W = grid.cols * Math.sqrt(3) * grid.R, H = grid.rows * 1.5 * grid.R;
+  const PX_PER_KM = 12;
+  const cv = document.createElement("canvas");
+  cv.width = Math.ceil(W * PX_PER_KM);
+  cv.height = Math.ceil(H * PX_PER_KM);
+  const g = cv.getContext("2d");
+  if (!g) return null;
+  g.scale(PX_PER_KM, PX_PER_KM);
+  const r = grid.R * 1.35;
+  for (let i = 0; i < grid.size; i++) {
+    if (!w.water[i] || w.water[i] === 3) continue; // sea only; lakes keep their single colour
+    const c = w.terrainColors[i];
+    const x = grid.cx(i), y = grid.cy(i);
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},0.7)`);
+    gr.addColorStop(1, `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},0)`);
+    g.fillStyle = gr;
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+  }
+  return cv;
+}
+
+// Depth stops (metres below datum) for the sea colour ramp: the midpoints of the four documented bands
+// (0–10 / 10–20 / 20–50 / 50+ m), whose colours are the anchors. Blending along the depth keeps the sea smooth;
+// painting the bands flat leaves 500 m hex patches wherever the bathymetry steps.
+const DEPTH_STOPS = [5, 15, 35, 75];
+
+function seaRGB(w, i) {
+  const cols = w.depthRGB;
+  if (!cols || !cols.length || !cols[0]) return null;
+  const depth = w.seaDepth ? w.seaDepth[i] : Math.max(0, -w.raw.elev[i]);
+  if (depth <= DEPTH_STOPS[0]) return cols[0];
+  for (let k = 1; k < DEPTH_STOPS.length; k++) {
+    if (depth <= DEPTH_STOPS[k]) {
+      const t = (depth - DEPTH_STOPS[k - 1]) / (DEPTH_STOPS[k] - DEPTH_STOPS[k - 1]);
+      return mix(cols[k - 1], cols[Math.min(k, cols.length - 1)], t);
+    }
+  }
+  return cols[cols.length - 1];
+}
 
 export function lensScale(lens) {
   const [d0, d1] = lens.domain;

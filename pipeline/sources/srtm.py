@@ -17,12 +17,15 @@ Each file gunzips to a raw big-endian int16 raster, 3601×3601 samples, first sa
 The map frame (core/geo.py: lon 113.71–114.61°E, lat 22.04–22.67°N) fits inside the N22 band, so two tiles
 cover it. We sample every 5th point (150 m grid, ~29 samples per 500 m hex); SRTM voids (-32768) and the
 ocean (SRTM is a land DEM; values over water are ~0 or void) are dropped — ocean depth comes from the GEBCO
-source instead. Output is the same parallel-array shape as chinaciv's etopo interim: {lat: [], lon: [], alt: []}.
+source instead. Each sample also carries the slope (m/km) and aspect (degrees) of its local gradient, which the
+world builder turns into the per-hex hillshade. Output is the same parallel-array shape as chinaciv's etopo
+interim: {lat: [], lon: [], alt: [], slope: [], aspect: []}.
 """
 
 from __future__ import annotations
 
 import gzip
+import math
 import struct
 
 from ..core.source import Source, SourceInfo
@@ -55,7 +58,7 @@ class Srtm(Source):
             self.download(f"{BASE}/{band}/{tile}.hgt.gz", f"{tile}.hgt.gz", force=force, expect_binary=True)
 
     def process(self):
-        lat, lon, alt = [], [], []
+        lat, lon, alt, slope, aspect = [], [], [], [], []
         for band, tile in TILES:
             tile_lon0 = int(tile[4:])    # e.g. "N22E113" → 113
             tile_lat0 = int(tile[1:3])   # → 22  (north edge = tile_lat0 + 1)
@@ -64,6 +67,14 @@ class Srtm(Source):
             n = 3601
             if len(raw) != n * n * 2:
                 raise ValueError(f"{tile}: unexpected HGT size {len(raw)}")
+
+            def value(r: int, c: int) -> float | None:
+                """Sample at (r, c), or None outside the tile / at a void."""
+                if not (0 <= r < n and 0 <= c < n):
+                    return None
+                v = struct.unpack_from(">h", raw, (r * n + c) * 2)[0]
+                return None if v == VOID else float(v)
+
             # row 0 = north edge (lat0+1), col 0 = west edge (lon0); big-endian int16
             r0 = max(0, int((tile_lat0 + 1 - LAT_N) * 3600))
             r1 = min(n, int((tile_lat0 + 1 - LAT_S) * 3600) + 1)
@@ -72,13 +83,21 @@ class Srtm(Source):
             for r in range(r0, r1, STRIDE):
                 la = tile_lat0 + 1 - r / 3600.0
                 base = r * n
+                dx = 30.0 * math.cos(math.radians(la))  # E-W spacing of an arc-second column, metres
+                dy = 30.0  # N-S spacing of an arc-second row, metres
                 for c in range(c0, c1, STRIDE):
                     v = struct.unpack_from(">h", raw, (base + c) * 2)[0]
                     if v == VOID:
                         continue
+                    east, west = value(r, c + STRIDE), value(r, c - STRIDE)
+                    north, south = value(r - STRIDE, c), value(r + STRIDE, c)
+                    gx = (east - west) * 1000.0 / (2 * STRIDE * dx) if east is not None and west is not None else 0.0
+                    gy = (north - south) * 1000.0 / (2 * STRIDE * dy) if north is not None and south is not None else 0.0
                     lat.append(round(la, 4))
                     lon.append(round(tile_lon0 + c / 3600.0, 4))
                     alt.append(v)
+                    slope.append(min(2000, round(math.hypot(gx, gy))))
+                    aspect.append(round(math.degrees(math.atan2(gx, gy))) % 360)
         print(f"    SRTM {STRIDE * 30} m grid: {len(lat)} samples over the frame")
         return {
             "vintage": f"SRTM 1 arc-second (~30 m), sampled every ~{STRIDE * 30} m",
@@ -86,4 +105,6 @@ class Srtm(Source):
             "lat": lat,
             "lon": lon,
             "alt": alt,
+            "slope": slope,
+            "aspect": aspect,
         }

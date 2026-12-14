@@ -141,8 +141,8 @@ docs/         DATA_CONTRACTS.md（每個數據文件的格式，管線與瀏覽�
 | 人口普查檔案 | 2021 年人口普查分區數據 DC_21C.CSV（census2021.gov.hk） | 城市介面的分區檔案（約 109 項指標） |
 | 郊野公園統計 | 漁農自然護理署 countrypark_statistic CSV | 百科背景數字 |
 | 大學 | 教資會 UGC-Funded-Institutions CSV | 奇觀：八所資助院校（官方座標） |
-| 地形 | 地政總署 5 米數碼地形模型（DTM，EPSG:2326／HKPD），經 data.gov.hk | 陸地高程、起伏暈渲 |
-| 海洋深度 | GEBCO 2026 全球 15 角秒地形（download.gebco.net 子集服務） | 海洋／近岸著色、水深 |
+| 地形 | 地政總署 5 米數碼地形模型（DTM，EPSG:2326／HKPD），經 data.gov.hk | 陸地高程、山體暈渲（坡度×坡向） |
+| 海洋深度 | GEBCO 2026 全球 15 角秒地形（download.gebco.net 子集服務） | 水深分帶底色（0–10／10–20／20–50／50 米以上）、水深 |
 | 土地覆蓋 | MODIS MCD12Q1 v061 IGBP 2024（NASA GIBS WMS） | 地表類型與佔比 |
 | 鐵路／道路／河流／水塘／山峰／跑道／郊野公園邊界 | OpenStreetMap（Overpass API 提取） | 地塊改良、奇觀邊界、河流水塘 |
 | 發電廠 | Global Energy Monitor GIPT（CC BY 4.0） | 資源層（發電廠） |

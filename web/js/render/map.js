@@ -156,6 +156,13 @@ export function drawStatic(ctx, vp, w, opts) {
 
   // 1. Water tiles, then the water art (texture, per-cell decoration, coast foam).
   for (const i of cells) if (w.water[i]) tile(i);
+  // Depth ramp: the baked sea colour field softens the per-hex bathymetry into a continuous tint.
+  if (w.seaCanvas) {
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.drawImage(w.seaCanvas, 0, 0, W, H);
+    ctx.restore();
+  }
   drawWater(ctx, vp, w, cells, { Rpx, s, lod });
   lap("water");
 
@@ -187,6 +194,10 @@ export function drawStatic(ctx, vp, w, opts) {
   lap("grid");
   upTo(Z.GLYPHS);
   if (!opts.lens && Rpx > GLYPHS_MIN_RPX) drawTerrainGlyphs(ctx, cells, w, { Rpx, s, lod });
+  // 4b. Hillshade from the DTM slope, over the art as well as the tiles: one translucent pass per shade level,
+  // so a ridge flank is lit and the opposite flank shaded instead of each hex reading as a flat stamp. Only in
+  // the terrain view; lens colours stay unshaded for comparability.
+  if (!opts.lens) drawReliefShade(ctx, cells, w, K);
   lap("glyphs");
 
   // 5. Rivers and borders, clipped to the world rectangle.
@@ -224,8 +235,35 @@ export function drawStatic(ctx, vp, w, opts) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
-function drawCityTiles(ctx, w, Rpx, s, lod, selectedCity, vp) {
-  const { grid } = w;
+/**
+ * DTM hillshade overlay: world.json `shade` (−100..100 per land hex: mean slope along the slope-weighted uphill
+ * direction) is painted as one translucent pass per level over the visible land cells, so the light falls across
+ * the terrain art too, not only on the tile colour underneath it. Bucketed to eleven levels, so at most eleven
+ * fills per frame; without a `shade` array (older data files) it draws nothing.
+ */
+function drawReliefShade(ctx, cells, w, K) {
+  const shade = w.raw.shade;
+  if (!Array.isArray(shade)) return;
+  const paths = new Map();
+  for (const i of cells) {
+    if (w.water[i]) continue;
+    const lvl = Math.max(-5, Math.min(5, Math.round((shade[i] || 0) / 16)));
+    if (!lvl) continue;
+    const x = w.grid.cx(i), y = w.grid.cy(i);
+    let path = paths.get(lvl);
+    if (!path) paths.set(lvl, (path = new Path2D()));
+    path.moveTo(x + K[0][0], y + K[0][1]);
+    for (let k = 1; k < 6; k++) path.lineTo(x + K[k][0], y + K[k][1]);
+    path.closePath();
+  }
+  for (const [lvl, path] of paths) {
+    const a = Math.abs(lvl) * 0.042;
+    ctx.fillStyle = lvl > 0 ? `rgba(255,247,219,${a})` : `rgba(10,22,42,${a})`;
+    ctx.fill(path);
+  }
+}
+
+function drawCityTiles(ctx, w, Rpx, s, lod, selectedCity, vp) {  const { grid } = w;
   const R = grid.R;
   // Only cities near the viewport: every tile is a cached sprite, and painting sprites for the whole country at a
   // new zoom is what made the first render at each zoom slow. 3R covers the tallest skyline and the capital dome.

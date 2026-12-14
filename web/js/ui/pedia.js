@@ -104,7 +104,8 @@ export function initPedia(data) {
       ${h2("terrain", "🗺️", "地形")}
       <p>每個六邊形取格內地政總署 5 米數碼地形模型（DTM，約每 100 米一個採樣點）的平均值；鄰地與 DTM 無覆蓋處
       改用 SRTM 30 米。地勢由平均高程和起伏度（採樣的標準差）決定；
-      明暗由與相鄰六邊形的高差決定，光線來自西北方向。海洋深度取自 GEBCO（15 角秒）。本港最高點為大帽山（957 米），
+      山體暈渲由 DTM 的坡面（坡度與坡向）計算，光線來自西北 45°，所以向光的山脊較亮、背光的山坡較暗。
+      海洋深度取自 GEBCO（15 角秒），底色再按水深分四帶。本港最高點為大帽山（957 米），
       大嶼山、西貢與新界東部的山地構成郊野公園的主體。</p>
       <h4>${icon("l-forest", "🌲", { size: 16 })} 土地覆蓋</h4>
       ${hasCover
@@ -116,6 +117,9 @@ export function initPedia(data) {
       <table>${t.relief.map(row).join("")}</table>
       <h4>${icon("r-hydro", "💧", { size: 16 })} 水域</h4>
       <table>${t.water.filter((x) => x.id > 0).map(row).join("")}</table>
+      ${(t.depth || []).length ? `<h4>水深分帶</h4>
+      <p>海洋底色按 GEBCO 水深分帶，愈深愈暗，所以維港航道、吐露港與外海可以分辨。</p>
+      <table>${t.depth.map(row).join("")}</table>` : ""}
       <h4>內地</h4>
       <p class="muted">邊境以外的內地國土覆蓋一層淡霧：僅作為背景顯示，不作詳細繪製。</p>`;
     }],

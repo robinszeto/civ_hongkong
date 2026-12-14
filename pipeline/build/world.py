@@ -22,7 +22,7 @@ from collections import Counter
 from pathlib import Path
 
 from ..core import hk
-from ..core.geo import MAP_HEIGHT_KM, MAP_WIDTH_KM, Shape, ShapeIndex, hk_projection
+from ..core.geo import MAP_HEIGHT_KM, MAP_WIDTH_KM, Shape, ShapeIndex, hillshade, hk_projection
 from ..core.hexgrid import SQRT3, HexGrid
 from ..core.store import load_interim, save_interim, write_web
 
@@ -52,12 +52,24 @@ NOTICE = {
 
 LAND, OCEAN, COAST, LAKE = range(4)
 TIDAL_SEA_SHARE = 0.5  # share of GEBCO samples below 0 m that keeps a sea-centred hex as water
-COAST_DEPTH_M = -200
+# The water class is the *shelf*, not a depth: shore = the ring of sea hexes that touch land, open sea = the rest.
+# It used to be "deeper than 200 m" (chinaciv's China-scale shelf edge, never reached in Hong Kong's 0–69 m
+# waters); a 20 m isobath would put a shelf-glow line along every hex edge at that contour, which the water art
+# draws as a honeycomb across the harbour. Depth is carried by the bands below instead.
+# Sea depth bands (metres below datum) → tile colour, cut for a harbour rather than a continent. The colour is
+# interpolated along the depth, so the sea reads as a continuous ramp through the four band colours.
+DEPTH_EDGES = (10, 20, 50)
+DEPTH_TABLE = [
+    {"id": 0, "name": "淺海 0–10 米", "color": "#4a8fb8", "rule": "GEBCO 水深 0–10 米：近岸淺灘、避風塘與潮間水域。"},
+    {"id": 1, "name": "海 10–20 米", "color": "#35719b", "rule": "GEBCO 水深 10–20 米：維多利亞港航道、吐露港等主要水域。"},
+    {"id": 2, "name": "深水 20–50 米", "color": "#245377", "rule": "GEBCO 水深 20–50 米：離岸較深水域。"},
+    {"id": 3, "name": "深海 50 米以上", "color": "#16344f", "rule": "GEBCO 水深超過 50 米：本圖南部與東南外海。"},
+]
 WATER_TABLE = [
     {"id": LAND, "name": "陸地", "rule": "六邊形的 7 個採樣點（中心 + 6 個）中至少 4 個落在區議會分區邊界（民政事務總署）或"
      "鄰地（Natural Earth）輪廓內；水塘／湖泊輪廓（OpenStreetMap）優先於分區邊界（集水庫為水域）。"},
-    {"id": OCEAN, "name": "遠海", "color": "#1b4266", "rule": "深於 200 米且不與陸地相鄰的海域（GEBCO 水深）。"},
-    {"id": COAST, "name": "近海", "color": "#2d6d97", "rule": "與陸地六邊形相鄰，或 GEBCO 平均水深淺於 200 米的海域。"},
+    {"id": OCEAN, "name": "遠海", "color": "#1b4266", "rule": "不與任何陸地六邊形相鄰的海域（離岸一格的其餘海面）。"},
+    {"id": COAST, "name": "近海", "color": "#2d6d97", "rule": "與陸地六邊形相鄰的一圈海面（大陸棚）。水深由「水深分帶」表示。"},
     {"id": LAKE, "name": "水塘／湖泊", "color": "#3a80b0", "rule": "多數採樣點落在 OpenStreetMap 的水塘／湖泊輪廓（船灣淡水湖、"
      "萬宜水庫、城門水塘等）內的水域六邊形。"},
 ]
@@ -68,7 +80,8 @@ WATER_NOTE = (
     "GEBCO 平均高程高於海平面（且不到一半採樣點低於海平面）的海洋六邊形，若位於邊境帶（同時與本港和鄰地陸地相鄰），"
     "或所屬水體是陸包圍的孤立小水體（四格以下，MODIS 將陸地誤判為水），則改為陸地，歸屬相鄰陸地中的多數；"
     "與外海相通的水體（維多利亞港及其航道）一律保留為水域。"
-    "海洋六邊形的高程為其低於海平面的 GEBCO 採樣點平均值（即水深）。"
+    "海洋六邊形的高程為其低於海平面的 GEBCO 採樣點平均值（即水深）；底色再按水深分四帶"
+    "（0–10、10–20、20–50、50 米以上，見「水深分帶」）。"
 )
 
 FLAT, HILLS, MOUNTAINS, PEAKS = range(4)
@@ -89,7 +102,8 @@ RELIEF_NOTE = (
     "取自地政總署 5 米數碼地形模型（DTM，每 20 格取 1，約 100 米網格，每個六邊形約 65 個採樣點），"
     "只用高程 > 0 的陸地格，海面和水塘（以 0 表示）不計；若六邊形沒有 DTM 採樣點則改用 GEBCO。"
     f"若六邊形較低的 60% 採樣點是平坦低地（相差不到 40 米且低於 200 米），起伏降低一級（谷底／urban 平原）。"
-    "水域六邊形一律為平原。"
+    "明暗（山體暈渲）由每個六邊形以 DTM 採樣擬合的坡面梯度（m/km）與西北 45° 光源計算，"
+    "0 為平地，正值向光、負值背光。水域六邊形一律為平原。"
 )
 
 URBAN_MIN_PCT = 20
@@ -151,6 +165,15 @@ def is_valley_floor(samples: list) -> bool:
     v = sorted(samples)
     lo = v[: max(3, int(len(v) * 0.6))]
     return lo[-1] < 200 and lo[-1] - lo[0] < 40
+
+
+def depth_band(metres: int) -> int:
+    """Sea depth (negative elevation, metres) → DEPTH_TABLE id."""
+    d = -metres
+    for band, edge in enumerate(DEPTH_EDGES):
+        if d < edge:
+            return band
+    return len(DEPTH_EDGES)
 
 
 def dominant_cover(counts: Counter, land: int) -> int:
@@ -447,25 +470,43 @@ def build() -> None:
     stats_land = [[0, 0.0, 0.0] for _ in range(grid.size)]
     samples_land = [[] for _ in range(grid.size)]
     below_sum = [0.0] * grid.size
-    for lat, lon, alt in zip(land_dem["lat"], land_dem["lon"], land_dem["alt"]):
+    # Slope / aspect arrive per sample (the sources measure them on their own 5 m / 30 m lattices). The hex
+    # keeps the mean slope and the slope-weighted mean uphill direction, which is what makes a ridge flank read
+    # as lit from the north-west instead of cancelling out against the opposite flank.
+    slope_sum = [0.0] * grid.size
+    sin_sum = [0.0] * grid.size
+    cos_sum = [0.0] * grid.size
+    slope_n = [0] * grid.size
+
+    def add_land_sample(i: int, alt: float, slope: int | None, aspect: int | None) -> None:
+        st = stats_land[i]
+        st[0] += 1
+        st[1] += alt
+        st[2] += alt * alt
+        samples_land[i].append(alt)
+        if slope:
+            r = math.radians(aspect or 0)
+            slope_sum[i] += slope
+            sin_sum[i] += slope * math.sin(r)
+            cos_sum[i] += slope * math.cos(r)
+            slope_n[i] += 1
+
+    def samples(dem):
+        return zip(dem["lat"], dem["lon"], dem["alt"],
+                   dem.get("slope") or [None] * len(dem["lat"]),
+                   dem.get("aspect") or [None] * len(dem["lat"]))
+
+    for lat, lon, alt, sl, asp in samples(land_dem):
         i = grid.cell_at(*proj(lon, lat))
         if i < 0 or alt < LAND_MIN_ALT_M:
             continue
-        st = stats_land[i]
-        st[0] += 1
-        st[1] += alt
-        st[2] += alt * alt
-        samples_land[i].append(alt)
+        add_land_sample(i, alt, sl, asp)
     covered = [st[0] > 0 for st in stats_land]  # hexes the DTM speaks for
-    for lat, lon, alt in zip(srtm["lat"], srtm["lon"], srtm["alt"]):
+    for lat, lon, alt, sl, asp in samples(srtm):
         i = grid.cell_at(*proj(lon, lat))
         if i < 0 or alt < LAND_MIN_ALT_M or covered[i]:
             continue
-        st = stats_land[i]
-        st[0] += 1
-        st[1] += alt
-        st[2] += alt * alt
-        samples_land[i].append(alt)
+        add_land_sample(i, alt, sl, asp)
     for lat, lon, alt in zip(sea_dem["lat"], sea_dem["lon"], sea_dem["alt"]):
         if alt < 0:
             i = grid.cell_at(*proj(lon, lat))
@@ -498,6 +539,7 @@ def build() -> None:
     elev = [0] * grid.size
     relief = [FLAT] * grid.size
     elev_max = [0] * grid.size
+    depth = [-1] * grid.size  # DEPTH_TABLE id for sea hexes, -1 for land and lakes
     valley_floor = 0
     no_elev = 0
     for i in range(grid.size):
@@ -527,8 +569,27 @@ def build() -> None:
                 elev[i] = min(round(m), 0)
             if water[i] == OCEAN:
                 near_land = any(water[j] == LAND for j in grid.neighbours(i))
-                water[i] = COAST if near_land or elev[i] > COAST_DEPTH_M else OCEAN
+                water[i] = COAST if near_land else OCEAN
+            if water[i] in (OCEAN, COAST):
+                depth[i] = depth_band(elev[i])
     print(f"    {no_elev} hexes without elevation samples; {valley_floor} valley-floor hexes eased one relief class")
+    print("    sea depth bands: " + ", ".join(f"{d['name']} {depth.count(d['id'])}" for d in DEPTH_TABLE))
+
+    # --- hillshade from the DTM slope ---------------------------------------------------------------------
+    # Mean slope along the slope-weighted mean uphill direction. Water and sample-less hexes stay 0 (flat).
+    shade = [0] * grid.size
+    slope_hex = [0] * grid.size
+    for i in range(grid.size):
+        if not slope_n[i]:
+            continue
+        mean_slope = slope_sum[i] / slope_n[i]
+        ax, ay = sin_sum[i] / slope_sum[i], cos_sum[i] / slope_sum[i]
+        norm = math.hypot(ax, ay) or 1.0
+        slope_hex[i] = round(mean_slope)
+        shade[i] = hillshade(mean_slope * ax / norm, mean_slope * ay / norm)
+    lit = [s for i, s in enumerate(shade) if water[i] == LAND and s]
+    mean_abs = sum(abs(s) for s in lit) // max(1, len(lit))
+    print(f"    hillshade from {len(lit)} land hexes (shade {min(lit)}..{max(lit)}, mean |{mean_abs}|)")
 
     # --- land cover from hk_landcover (lon/lat raster) ----------------------------------------------------
     rows, legend = lc["rows"], lc["legend"]
@@ -613,6 +674,7 @@ def build() -> None:
         "water": WATER_TABLE,
         "relief": RELIEF_TABLE,
         "cover": cover_table,
+        "depth": DEPTH_TABLE,
         "notes": {"water": WATER_NOTE, "relief": RELIEF_NOTE, "cover": COVER_NOTE},
     }
     states_out = []
@@ -636,6 +698,9 @@ def build() -> None:
             "relief": relief,
             "cover": cover,
             "pct": pct,
+            "depth": depth,
+            "shade": shade,
+            "slope": slope_hex,
             "tables": tables,
             "states": states_out,
             "rivers": rivers,
@@ -717,6 +782,19 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
         out.append(("FAIL", f"terrain: {len(too_high)} land hexes above 1000 m (Hong Kong's highest is 957 m)"))
     else:
         out.append(("PASS", "terrain: no land hex above 1000 m"))
+    depth = w.get("depth") or []
+    water = w.get("water") or []
+    sea_bands = Counter(depth[i] for i in range(min(len(depth), len(water))) if water[i] in (1, 2) and depth[i] >= 0)
+    if not sea_bands:
+        out.append(("WARN", "terrain: no sea depth bands in world.json"))
+    else:
+        out.append(("PASS", "terrain: depth bands " + " / ".join(f"{k}: {sea_bands[k]}" for k in sorted(sea_bands))))
+    shade = w.get("shade") or []
+    shady = sum(1 for i in land if i < len(shade) and abs(shade[i]) >= 20)
+    if shady > len(land) // 4:
+        out.append(("PASS", f"terrain: hillshade from the DTM slope ({shady} land hexes with |shade| ≥ 20)"))
+    else:
+        out.append(("WARN", f"terrain: only {shady} land hexes carry a DTM hillshade"))
     big = sorted(range(len(codes)), key=lambda k: -sizes.get(k, 0))[:3]
     if {codes[k] for k in big} != {"T", "S", "R"}:  # Islands / Kwai Tsing? — calibrated below from real data
         out.append(("NOTE", f"largest districts by hexes: {[codes[k] for k in big]}"))

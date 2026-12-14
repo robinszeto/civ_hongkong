@@ -35,7 +35,7 @@ class HkDtmTest(unittest.TestCase):
             [11, 12, 13, 14],
         ]
         f = dtm_grid(rows)
-        lat, lon, alt = hk_dtm.read_samples(f, hk_dtm.read_header(f), stride=1)
+        lat, lon, alt, slope, aspect = hk_dtm.read_samples(f, hk_dtm.read_header(f), stride=1)
         self.assertNotIn(0, alt)
         self.assertNotIn(-9999, alt)
         self.assertEqual(alt, [100, 50, 20, 30, 40, 7, 8, 9, 10, 11, 12, 13, 14])
@@ -47,8 +47,18 @@ class HkDtmTest(unittest.TestCase):
     def test_stride_samples_a_lattice(self):
         rows = [[10] * 4 for _ in range(4)]
         f = dtm_grid(rows)
-        lat, lon, alt = hk_dtm.read_samples(f, hk_dtm.read_header(f), stride=2)
+        lat, lon, alt, slope, aspect = hk_dtm.read_samples(f, hk_dtm.read_header(f), stride=2)
         self.assertEqual(len(alt), 4)  # rows 0,2 × cols 0,2
+
+    def test_slope_and_aspect_follow_the_gradient(self):
+        # values rise 20 m per 5 m cell eastwards: slope 4 m/m (4000 m/km, capped at 2000), aspect due east (90°)
+        rows = [[100 + 20 * c for c in range(6)] for _ in range(6)]
+        f = dtm_grid(rows)
+        rows_hdr = hk_dtm.read_header(f)
+        lat, lon, alt, slope, aspect = hk_dtm.read_samples(f, rows_hdr, stride=1)
+        mid = 2 * 6 + 2  # interior cell, away from the one-sided edges
+        self.assertGreaterEqual(slope[mid], 2000)
+        self.assertAlmostEqual(aspect[mid], 90, delta=1)
 
 
 GEBCO_HEADER = (

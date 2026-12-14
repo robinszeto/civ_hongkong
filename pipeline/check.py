@@ -86,6 +86,22 @@ def check_world(w) -> list[int]:
     bad = [i for i in range(min(size, len(elev_max))) if not (isinstance(elev_max[i], int) and 0 <= elev_max[i] <= 9000)]
     if bad:
         out.append(("FAIL", f"world.json elev_max: {len(bad)} cells outside 0..9000"))
+    depth = w.get("depth")
+    if depth is not None:
+        bad = [i for i in range(min(size, len(depth))) if depth[i] not in (-1, 0, 1, 2, 3)]
+        if bad:
+            out.append(("FAIL", f"world.json depth: {len(bad)} cells outside -1..3"))
+        else:
+            bad = [i for i in range(min(size, len(depth))) if (water[i] in (1, 2)) != (depth[i] >= 0)]
+            if bad:
+                out.append(("FAIL", f"world.json depth: {len(bad)} cells whose band disagrees with the water class"))
+            else:
+                out.append(("PASS", "world.json depth: a band on every sea cell, none on land or lakes"))
+    shade = w.get("shade")
+    if shade is not None:
+        bad = [v for v in shade if not (is_num(v) and -100 <= v <= 100)]
+        if bad:
+            out.append(("FAIL", f"world.json shade: {len(bad)} values outside -100..100"))
     # water cells: relief flat, elevation <= 0
     bad = [i for i in range(min(size, len(water))) if water[i] != 0 and (relief[i] != 0 or (is_num(elev[i]) and elev[i] > 0))]
     if bad:

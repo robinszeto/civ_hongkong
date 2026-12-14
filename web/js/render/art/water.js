@@ -60,7 +60,7 @@ export function drawWater(ctx, vp, w, cells, opts = {}) {
 /** Soften the steps between sea tiles of different depth: each sea cell whose colour differs from a sea neighbour
  *  spreads its own colour over its edges with a soft radial falloff (lakes are one colour anyway). */
 function blendWaterTiles(ctx, w, cells, Rpx) {
-  if (Rpx < 6 || !w.rgb) return;
+  if (Rpx < 6 || !w.rgb || w.seaDepth) return; // the depth ramp is already continuous: per-cell blobs would read as hexes
   const { grid, water, rgb } = w;
   const R = grid.R, r1 = R * 1.25;
   for (const i of cells) {

@@ -83,6 +83,27 @@ def hk_projection() -> MapProjection:
     return MapProjection(HK_BOUNDS[0], HK_BOUNDS[3], MAP_MARGIN_KM)
 
 
+# --- relief shading ------------------------------------------------------------------------------------------
+
+HILLSHADE_AZIMUTH = 315.0  # sun from the north-west
+HILLSHADE_ALTITUDE = 45.0  # degrees above the horizon
+
+
+def hillshade(gx: float, gy: float) -> int:
+    """Signed shading (−100..100) of a surface with gradient (gx, gy) in m/km (east, north).
+
+    0 is level ground; the sun comes from the north-west at 45°, so a slope tilted up towards it is positive.
+    Used by the terrain sources (per DTM sample) and averaged per hex by the world builder.
+    """
+    nx, ny, nz = -gx / 1000.0, -gy / 1000.0, 1.0  # surface normal for z = f(x, y)
+    norm = math.sqrt(nx * nx + ny * ny + nz * nz)
+    az, alt = math.radians(HILLSHADE_AZIMUTH), math.radians(HILLSHADE_ALTITUDE)
+    lit = (nx * math.cos(alt) * math.sin(az) + ny * math.cos(alt) * math.cos(az) + nz * math.sin(alt)) / norm
+    flat = math.sin(alt)  # a level surface's illumination: shading is measured from it, so plains stay neutral
+    k = (lit - flat) / (1 - flat) if lit >= flat else (lit - flat) / flat
+    return max(-100, min(100, round(100 * k)))
+
+
 def thin_ring(ring: list, tol: float) -> list:
     """Drop vertices closer than `tol` (same units as the ring) to the last kept one; keep the ring closed.
     Rings that would fall under 4 points (small islands) are returned unchanged."""

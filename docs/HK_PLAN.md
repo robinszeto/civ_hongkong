@@ -51,8 +51,8 @@
 | 人口普查档案 | 2021 年人口普查區议会分區數據 DC_21C.CSV（census2021.gov.hk） | 城市界面的分區檔案（約 109 項指標） |
 | 郊野公園統計 | 漁農自然護理署 countrypark_statistic_tc.csv | 百科背景數字（全港Visitor等） |
 | 大學 | 教資會 UGC-Funded-Institutions_TC.csv | 奇觀：八所資助院校（官方座標） |
-| 地形 | 地政總署 5 米數碼地形模型（DTM，ESRI ASCII grid，EPSG:2326／HKPD），每 20 格取 1（約 100 米） | 陸地高程、起伏暈渲 |
-| 海洋深度 | GEBCO 2026 全球 15 角秒（download.gebco.net 子集服務） | 海洋／近岸著色、水深 |
+| 地形 | 地政總署 5 米數碼地形模型（DTM，ESRI ASCII grid，EPSG:2326／HKPD），每 20 格取 1（約 100 米） | 陸地高程、起伏、山體暈渲（坡度與坡向） |
+| 海洋深度 | GEBCO 2026 全球 15 角秒（download.gebco.net 子集服務） | 水深分帶（四帶）、近海／遠海、水深 |
 | 土地覆蓋 | MODIS MCD12Q1 v061 IGBP 2024（NASA GIBS WMS，0.005°≈500 米） | 地表類型与占比 |
 | 铁路／道路／河流／水塘／跑道／郊野公園邊界 | OpenStreetMap（Overpass API，mail.ru 等鏡像），裁剪到區界 | 地塊改良、奇觀邊界、河流水塘 |
 | 发电廠 | Global Energy Monitor GIPT（CC BY 4.0），country-area1 = Hong Kong | 資源層（发电廠） |

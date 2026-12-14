@@ -22,6 +22,12 @@ export const DEFAULT_TABLES = {
     { id: 2, name: "Mountains", rule: "Very rough or high terrain." },
     { id: 3, name: "Peaks", rule: "Alpine heights." },
   ],
+  depth: [
+    { id: 0, name: "Shoal 0–10 m", color: "#4a8fb8", rule: "Sea 0–10 m deep." },
+    { id: 1, name: "Sea 10–20 m", color: "#35719b", rule: "Sea 10–20 m deep." },
+    { id: 2, name: "Deep 20–50 m", color: "#245377", rule: "Sea 20–50 m deep." },
+    { id: 3, name: "Deep sea 50 m+", color: "#16344f", rule: "Sea deeper than 50 m." },
+  ],
   cover: [
     { id: 0, key: "none", name: "Unknown" },
     { id: 1, key: "forest_deciduous", name: "Deciduous forest", color: "#4f7a35" },
@@ -47,7 +53,7 @@ export const COVER = {
 // Merge the file's tables over the defaults (by id), so a missing colour or name never breaks rendering.
 export function resolveTables(tables) {
   const out = {};
-  for (const key of ["water", "relief", "cover"]) {
+  for (const key of ["water", "relief", "cover", "depth"]) {
     const byId = new Map(DEFAULT_TABLES[key].map((t) => [t.id, { ...t }]));
     for (const t of tables?.[key] || []) byId.set(t.id, { ...(byId.get(t.id) || {}), ...t });
     out[key] = [...byId.values()].sort((a, b) => a.id - b.id);
