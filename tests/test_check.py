@@ -36,6 +36,15 @@ def dataset():
         "notice": {"text": "本地圖僅供個人學習。", "boundary": "邊界來源", "sources": ["hk_boundaries"]},
     }
     yields = {"food": None, "production": 20, "gold": 100, "science": None, "culture": None}
+    education = {
+        "year": hk.STATS_YEAR,
+        "share": {"primary_below": 20, "lower_secondary": 20, "upper_secondary": 30,
+                  "post_secondary_non_degree": 10, "post_secondary_degree": 20},
+        "count": {"primary_below": 2000, "lower_secondary": 2000, "upper_secondary": 3000,
+                  "post_secondary_non_degree": 1000, "post_secondary_degree": 2000},
+    }
+    income = {"year": hk.STATS_YEAR, "median": 30000}
+    age = {"year": hk.STATS_YEAR, "median": 45}
     cities = []
     for k, c in enumerate(CODES):
         # distinct yield/growth values per district so the ranks form permutations of 1..18
@@ -55,6 +64,7 @@ def dataset():
             "footprint": [k], "note": "備註",
             "area_km2": 10.0, "density": 100.0, "dep_ratio": 400, "dep_ratio_year": 2025,
             "establishments": 100, "bess_year": 2025, "census21": {"t_pop": 990},
+            "education": education, "income": income, "age": age,
             "ranks": {},
             "peers": [],
         })
@@ -88,7 +98,7 @@ def dataset():
             "land": {k2: 0.1 for k2 in check.PCT_KEYS},
             "energy": {"unit": "MW", "total": 100, "by_type": {"gas_plant": 100},
                        "sites": {"gas_plant": 1}, "note": ""},
-            "note": None,
+            "note": None, "education": education, "income": income, "age": age,
         })
     nation = {
         "vintage": "v", "year": 2025, "census_year": 2021,
@@ -202,6 +212,19 @@ class ContractTest(unittest.TestCase):
     def test_counties_must_be_empty(self):
         data = dataset()
         data["cities"][0]["counties"] = ["123456"]
+        _, fails = run_checks(data)
+        self.assertGreater(fails, 0)
+
+    def test_education_bands_must_sum_to_100(self):
+        data = dataset()
+        data["cities"][0]["education"]["share"]["primary_below"] = 30
+        _, fails = run_checks(data)
+        self.assertGreater(fails, 0)
+
+    def test_income_and_age_must_be_plausible(self):
+        data = dataset()
+        data["cities"][0]["income"]["median"] = 0
+        data["cities"][1]["age"]["median"] = 200
         _, fails = run_checks(data)
         self.assertGreater(fails, 0)
 

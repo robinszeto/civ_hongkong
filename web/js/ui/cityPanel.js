@@ -1,7 +1,7 @@
 import { css } from "../color.js";
 import { esc, int } from "../format.js";
 import { isCapital } from "../world.js";
-import { yieldGrid, amenities, industries, gdpRow, sectors, popLine, growthSpan, districtProfile, showPanel, hidePanel } from "./infoPanel.js";
+import { yieldGrid, amenities, industries, gdpRow, sectors, popLine, growthSpan, districtProfile, education, showPanel, hidePanel } from "./infoPanel.js";
 
 // A district's "states": cities.json `states` holds the district's own code (a district is its own state).
 export function provinceIndex(w, ref) {
@@ -32,6 +32,7 @@ export function openCityPanel(city, ctx) {
   const growth = growthSpan(city, n);
   const econ = gdpRow(city) + amenities(city, n);
   const sec = sectors(city);
+  const eduHtml = education(city, n);
   const srcs = [nation.vintage, nation.gdp_vintage && nation.gdp_vintage !== nation.vintage ? `GDP：${nation.gdp_vintage}` : ""].filter(Boolean);
 
   showPanel({
@@ -49,6 +50,7 @@ export function openCityPanel(city, ctx) {
     sections: [
       { title: "產出", html: `<div class="yield-grid">${yieldGrid(nation, city.yields)}</div>` },
       econ && { title: "經濟", html: econ },
+      city.education && { title: `教育程度 · 15 歲及以上（${city.education.year}）`, html: eduHtml },
       sec && { title: "三次產業", html: sec },
       city.jobs && { title: "就業結構 · 各行業從業人員", html: industries(city, nation) },
       districtProfile(city) && { title: "分區檔案", html: districtProfile(city) },

@@ -49,7 +49,8 @@ RULES = {
 NOTES = {
     "hospital": "官方名冊沒有逐間醫院的急症室、病床或醫護人手開放數據；只有私營醫院名單提供病床數。"
                 "本圖不顯示人手或輪候時間（缺席，非 0）。",
-    "fire_station": "官方名冊沒有逐間消防局的消防車、人手或出動次數開放數據；本圖只顯示位置與名稱。",
+    "fire_station": "官方名冊沒有逐間消防局的消防車、人手或出動次數開放數據；本圖只顯示位置與名稱。"
+                    "深圳灣消防局位於深圳灣港方口岸區（18 區界外），本圖沒有該處陸地格，列為未放置而非畫在海面。",
     "police_station": "官方名冊沒有逐間警署的警力或案件數字開放數據；本圖只顯示位置與名稱。",
 }
 
@@ -60,18 +61,23 @@ def build() -> None:
     loc = Locator(world)
     type_ids = {t["id"] for t in TYPES}
     items = []
-    skipped = []
+    unplaced = []
     for i, f in enumerate(src.get("facilities") or []):
         kind = f.get("kind")
         if kind not in type_ids:
             continue
-        # Use the hex under the published coordinate even when the cell is classified as water: airport
-        # fire stations and the Shenzhen Bay port sit on reclaimed/port land that the 500 m land cover
-        # calls water. `place()` would drop them; the coordinate itself is authoritative.
-        x, y = loc.proj(float(f["lon"]), float(f["lat"]))
-        cell = loc.grid.cell_at(x, y)
+        # Snap to the nearest district land hex (two rings). Official coordinates can sit on reclaimed
+        # land that the 500 m land-cover grid calls water (Airport North/East, Chek Lap Kok, HZMB) or on
+        # the Shenzhen Bay port enclave outside the 18 districts; the former move onto the airport island,
+        # the latter is reported as unplaced instead of being drawn in the sea.
+        x, y, cell = loc.place(float(f["lon"]), float(f["lat"]), rings=2)
         if cell < 0:
-            skipped.append(f.get("name"))
+            unplaced.append({
+                "type": kind, "name": f.get("name"), "name_en": f.get("name_en"),
+                "lon": f.get("lon"), "lat": f.get("lat"),
+                "reason": "沒有本港陸地格（深圳灣港方口岸區在 18 區界外）"
+                          if "深圳灣" in (f.get("name") or "") else "沒有本港陸地格",
+            })
             continue
         xs, ys = loc.settle(x, y, cell)
         items.append({
@@ -102,13 +108,15 @@ def build() -> None:
         "notes": NOTES,
         "types": TYPES,
         "items": items,
+        "unplaced": unplaced,
         "counts": counts,
         "states": by_state,
     })
     print(f"    {counts.get('hospital', 0)} hospitals, {counts.get('fire_station', 0)} fire stations, "
           f"{counts.get('police_station', 0)} police stations placed")
-    if skipped:
-        print(f"    ! {len(skipped)} service site(s) had no HK land cell: {skipped[:5]}")
+    if unplaced:
+        print(f"    ! {len(unplaced)} official site(s) outside the district land, not drawn: "
+              + "、".join(str(u.get("name")) for u in unplaced))
 
 
 def check(web_dir: Path) -> list[tuple[str, str]]:
@@ -136,4 +144,8 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
         out.append(("FAIL", f"services: {len(bad)} site(s) without a valid cell"))
     if items and not bad:
         out.append(("PASS", f"services: all {len(items)} sites placed on the hex grid"))
+    unplaced = doc.get("unplaced") or []
+    if unplaced:
+        out.append(("NOTE", f"services: {len(unplaced)} official site(s) outside district land not drawn: "
+                            + "、".join(str(u.get("name")) for u in unplaced)))
     return out

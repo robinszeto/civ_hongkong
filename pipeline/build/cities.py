@@ -13,7 +13,8 @@ last; every unit carries the same economic shape; `null` never stands in for 0. 
 * Banner anchor: the district's pole of inaccessibility (the land hex farthest from its borders) — HK's district
   offices are not published with coordinates in an open dataset, so the geometric anchor is used and documented.
 * Extra HK fields (additive, rendered by the city panel / City View): area_km2, density, dep_ratio,
-  establishments, bess_year, census21 (selected 2021 census indicators), name_en, region.
+  establishments, bess_year, education (latest GHS educational attainment), income (median household
+  income), age (median age), census21 (selected 2021 census indicators), name_en, region.
 """
 
 from __future__ import annotations
@@ -30,7 +31,8 @@ from ..core.paths import WEB_DATA
 from ..core.store import load_interim, write_web
 from . import growth, yields
 
-REQUIRES = ["_world", "hk_censd_pop", "hk_censd_econ", "hk_census21"]
+REQUIRES = ["_world", "hk_censd_pop", "hk_censd_econ", "hk_censd_edu", "hk_censd_income", "hk_censd_age",
+            "hk_census21"]
 PRODUCES = ["cities.json", "nation.json"]
 
 CURRENCY = hk.CURRENCY
@@ -82,6 +84,9 @@ def build() -> None:
     world = load_interim("_world")
     pop = load_interim("hk_censd_pop")
     econ = load_interim("hk_censd_econ")
+    edu = load_interim("hk_censd_edu")
+    income = load_interim("hk_censd_income")
+    age = load_interim("hk_censd_age")
     cen = load_interim("hk_census21")
     grid = HexGrid(**world["grid"])
     owner = world["owner"]
@@ -145,6 +150,19 @@ def build() -> None:
             "dep_ratio_year": p.get("dep_ratio_year"),
             "establishments": b.get("establishments"),
             "bess_year": bess.get("year"),
+            "education": {
+                "year": edu["year"],
+                "share": (edu["districts"][code]["share"].get(str(edu["year"])) or {}),
+                "count": (edu["districts"][code]["count"].get(str(edu["year"])) or {}),
+            },
+            "income": {
+                "year": income["year"],
+                "median": income["districts"][code]["median_household_income"].get(str(income["year"])),
+            },
+            "age": {
+                "year": age["year"],
+                "median": age["districts"][code]["median_age"].get(str(age["year"])),
+            },
             "census21": {kk: c21.get(kk) for kk in CENSUS21_KEYS},
         })
     rows.sort(key=lambda r: (-(r["population"] or 0), r["id"]))
@@ -183,6 +201,14 @@ def build() -> None:
         "population": tot.get("pop"),
         "population_year": tot.get("pop_year"),
         "pop_census_2021": cen["total"]["indicators"].get("t_pop"),
+        "education": {
+            "year": edu["year"],
+            "share": (edu["total"]["share"].get(str(edu["year"])) or {}),
+            "count": (edu["total"]["count"].get(str(edu["year"])) or {}),
+        },
+        "income": {"year": income["year"],
+                   "median": income["total"]["median_household_income"].get(str(income["year"]))},
+        "age": {"year": age["year"], "median": age["total"]["median_age"].get(str(age["year"]))},
         "pop_series": {k: v for k, v in (tot.get("pop_series") or {}).items()},
         "employed": bess["total"].get("engaged"),
         "yields": yields.yields_of(bases, tot_jobs),
@@ -201,7 +227,7 @@ def build() -> None:
         "growth_years": growth.window(year),
     }
     write_web("nation.json", {
-        "vintage": f"中期人口估計 {year} 年；2021 年人口普查；{year} 年本地生產總值",
+        "vintage": f"中期人口估計 {year} 年；教育程度、住戶收入及年齡中位數 {year} 年；2021 年人口普查；{year} 年本地生產總值",
         "year": year,
         "census_year": hk.CENSUS_YEAR,
         "gdp_vintage": f"政府統計處統計表 310-34102（{year} 年，按當期市場價格）；三次產業：310-34101（基本價格增加值）",

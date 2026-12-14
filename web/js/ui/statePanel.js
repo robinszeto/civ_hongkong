@@ -1,7 +1,7 @@
 import { css } from "../color.js";
 import { esc, int } from "../format.js";
 import { isCapital } from "../world.js";
-import { yieldGrid, amenities, industries, gdpRow, sectors, popLine, growthSpan, districtProfile, showPanel } from "./infoPanel.js";
+import { yieldGrid, amenities, industries, gdpRow, sectors, popLine, growthSpan, districtProfile, education, showPanel } from "./infoPanel.js";
 
 /**
  * Opens the panel for state `idx` (index into world.json states / states.json). In hkciv a state IS a
@@ -27,6 +27,7 @@ export function openStatePanel(idx, ctx) {
   const kindLabel = st.kind_label || geo.kind_label || "區議會分區";
   const econ = gdpRow(st) + amenities(st, n);
   const sec = sectors(st);
+  const eduHtml = education(st, n);
   const region = st.region || geo.region;
   const REGION_LABEL = { HK: "香港島", KLN: "九龍", NT: "新界" };
   showPanel({
@@ -44,6 +45,7 @@ export function openStatePanel(idx, ctx) {
     sections: [
       st.yields && { title: "產出 · 全港排名", html: `<div class="yield-grid">${yieldGrid(nation, st.yields, st.ranks, count)}</div>` },
       econ && { title: "經濟", html: econ },
+      st.education && { title: `教育程度 · 15 歲及以上（${st.education.year}）`, html: eduHtml },
       sec && { title: "三次產業", html: sec },
       st.jobs && { title: "主要行業 · 從業人員", html: industries(st, nation, 8) },
       districtProfile(st) && { title: "分區檔案", html: districtProfile(st) },

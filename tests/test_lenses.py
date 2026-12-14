@@ -18,6 +18,25 @@ class NiceBoundsTest(unittest.TestCase):
         self.assertGreater(hi, 910)
 
 
+class PctBoundsTest(unittest.TestCase):
+    def test_degree_share_range(self):
+        self.assertEqual(lenses._pct_bounds([0.185, 0.503]), [0.15, 0.55])
+
+    def test_domain_always_spanning(self):
+        lo, hi = lenses._pct_bounds([0.30, 0.31])
+        self.assertLessEqual(lo, 0.30)
+        self.assertGreaterEqual(hi, 0.31)
+        self.assertGreater(hi, lo)
+
+
+class LinearBoundsTest(unittest.TestCase):
+    def test_income_range(self):
+        self.assertEqual(lenses._linear_bounds([24900, 45000], 5000), [20000, 45000])
+
+    def test_age_range(self):
+        self.assertEqual(lenses._linear_bounds([42, 51], 2), [42, 52])
+
+
 class DensityTest(unittest.TestCase):
     def test_population_density(self):
         row = {"population": 500_000, "area_km2": 20.0}

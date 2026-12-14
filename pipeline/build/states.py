@@ -12,7 +12,8 @@ with the explanatory note), plus:
 * `energy`: {unit: "MW", total, by_type, sites, note} summed from resources.json items whose `state` is the
   district code (only mapped power-plant sites count, not the district's whole capacity).
 * `ranks`: per yield key, 1 = largest among districts with a value.
-* HK additions: area_km2, density, dep_ratio (+ year), name_en, region.
+* HK additions: area_km2, density, dep_ratio (+ year), education (latest GHS attainment), income (median
+  household income), age (median age), name_en, region.
 """
 
 from __future__ import annotations
@@ -27,7 +28,8 @@ from ..core.paths import WEB_DATA
 from ..core.store import load_interim, write_web
 from . import growth, yields
 
-REQUIRES = ["_world", "hk_censd_pop", "hk_censd_econ", "hk_census21", "nation.json", "resources.json"]
+REQUIRES = ["_world", "hk_censd_pop", "hk_censd_econ", "hk_censd_edu", "hk_censd_income", "hk_censd_age",
+            "hk_census21", "nation.json", "resources.json"]
 PRODUCES = ["states.json"]
 
 CURRENCY = hk.CURRENCY
@@ -163,6 +165,9 @@ def build() -> None:
     world = load_interim("_world")
     pop = load_interim("hk_censd_pop")
     econ = load_interim("hk_censd_econ")
+    edu = load_interim("hk_censd_edu")
+    income = load_interim("hk_censd_income")
+    age = load_interim("hk_censd_age")
     cen = load_interim("hk_census21")
     grid_json = world["grid"]
     from ..core.hexgrid import HexGrid
@@ -214,6 +219,19 @@ def build() -> None:
             "density": p.get("density"),
             "dep_ratio": p.get("dep_ratio"),
             "dep_ratio_year": p.get("dep_ratio_year"),
+            "education": {
+                "year": edu["year"],
+                "share": (edu["districts"][code]["share"].get(str(edu["year"])) or {}),
+                "count": (edu["districts"][code]["count"].get(str(edu["year"])) or {}),
+            },
+            "income": {
+                "year": income["year"],
+                "median": income["districts"][code]["median_household_income"].get(str(income["year"])),
+            },
+            "age": {
+                "year": age["year"],
+                "median": age["districts"][code]["median_age"].get(str(age["year"])),
+            },
         })
 
     # ranks per yield among districts with a value

@@ -188,6 +188,7 @@ export function initPedia(data) {
         <td class="nm"><b>${esc(t.name)}</b><br><span class="muted">${counts[t.id] || 0} 處</span></td>
         <td>${esc(t.description || "")}<br><span class="muted">選取規則：${esc(rules[t.id] || "")}</span><br>
         <span class="muted">${esc(notes[t.id] || "")}</span></td></tr>`).join("")}</table>
+        ${(sv.unplaced || []).length ? `<p class="muted">未放置：${sv.unplaced.map((u) => `${esc(u.name)}（${esc(u.reason || "")}）`).join("、")}</p>` : ""}
         <p class="muted">${esc(sv.vintage || "")}${(sv.sources || []).length ? ` · 來源：${sv.sources.map((id) => esc(srcName(id))).join("、")}` : ""}</p>`
         : `<p class="muted">公共服務數據（services.json）尚未加載或未構建。</p>`}`;
     }],

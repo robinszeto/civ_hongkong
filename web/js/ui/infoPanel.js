@@ -57,16 +57,47 @@ export function statRow(ic, fallback, label, v, nv, fmt, higherIsGood) {
   return `<div class="stat-row"><span class="sl">${icon(ic, fallback, { size: 14 })}${esc(label)}</span><span><b>${fmt(v)}</b>${cmp}</span></div>`;
 }
 
+// Five non-overlapping bands of the C&SD educational attainment table (110-06812), light → dark blue.
+const EDU_BANDS = [
+  ["primary_below", "小學及以下", "#b9a98c"],
+  ["lower_secondary", "初中", "#c9a45c"],
+  ["upper_secondary", "高中", "#8fbccc"],
+  ["post_secondary_non_degree", "專上（非學位）", "#5596b3"],
+  ["post_secondary_degree", "學位", "#2d6f95"],
+];
+
+// Educational attainment of the population aged 15+ (cities.json `education`, GHS table 110-06812, latest year):
+// a degree-share row compared with the territory, then the five bands as a small stacked-profile list.
+export function education(o, n = null) {
+  const e = o.education;
+  const share = e?.share;
+  if (!share) return "";
+  const degree = share.post_secondary_degree;
+  const nat = n?.education?.share?.post_secondary_degree;
+  const rows = EDU_BANDS.map(([key, label, color]) => {
+    const v = share[key];
+    if (!Number.isFinite(v)) return "";
+    const count = e.count?.[key];
+    const tip = count == null ? `${label}：${pct(v / 100, 1)}` : `${label}：${pct(v / 100, 1)}（${int(count)} 人）`;
+    return `<div class="ind" title="${esc(tip)}"><span aria-hidden="true"></span>
+      <span>${esc(label)}</span><span class="n">${pct(v / 100, 1)}</span>
+      <div class="bar"><i style="width:${v}%;background:${color}"></i></div></div>`;
+  }).join("");
+  return `${statRow("l-degrees", "🎓", "學位程度人口比例", degree, nat, (x) => pct(x / 100, 1), null)}${rows}`;
+}
+
 // Living-standard rows from the 2021 census district profiles (census21): household income median, rent
 // median, rent-to-income ratio. Rows simply do not appear when the field is missing.
 export function amenities(o, n) {
   const c = o.census21 || {};
-  const income = o.median_income ?? c.ma_hh;
+  const income = o.income?.median ?? o.median_income ?? c.ma_hh;
+  const natIncome = n.income?.median ?? n.median_income;
   const rent = o.median_rent ?? c.dm_r;
   const burden = o.rent_burden ?? c.dmr_ir;
+  const incomeLabel = `家庭住戶每月收入中位數${o.income?.year ? `（${o.income.year}）` : ""}`;
   return `
     ${statRow("unemployment", "😐", "失業率", o.unemployment, n.unemployment, (x) => pct(x), false)}
-    ${statRow("l-income", "💵", "家庭住戶每月收入中位數", income, n.median_income, dollars, true)}
+    ${statRow("l-income", "💵", incomeLabel, income, natIncome, dollars, true)}
     ${statRow("l-homeownership", "🏠", "每月租金中位數", rent, n.median_rent, dollars, false)}
     ${statRow(null, "⚖️", "租金 ÷ 收入", burden, n.rent_burden, (x) => pct(x), false)}`.trim();
 }
@@ -125,12 +156,14 @@ export function districtProfile(o) {
   const c = o.census21 || {};
   const sqkm = (x) => (x == null ? "–" : `${Number(x).toFixed(1)} 平方公里`);
   const perSqkm = (x) => (x == null ? "–" : `${int(x)} 人／平方公里`);
+  const medAge = o.age?.median ?? c.t_ma;
+  const ageLabel = `年齡中位數${o.age?.year ? `（${o.age.year}）` : ""}`;
   const rows = [
     statRow(null, "🗺️", "土地面積", o.area_km2, null, sqkm, null),
     statRow(null, "👥", "人口密度", o.density, null, perSqkm, null),
     statRow(null, "⚖️", "扶養比（每千人）", o.dep_ratio, null, (x) => (x == null ? "–" : int(x)), null),
     statRow(null, "🏢", "機構單位數目", o.establishments, null, int, null),
-    statRow(null, "🎂", "年齡中位數", c.t_ma, null, (x) => (x == null ? "–" : `${x} 歲`), null),
+    statRow(null, "🎂", ageLabel, medAge, null, (x) => (x == null ? "–" : `${x} 歲`), null),
     statRow(null, "⚥", "性別比率（男／千女）", c.sr, null, int, null),
     statRow(null, "👨‍👩‍👧", "平均住戶人數", c.adhz, null, (x) => (x == null ? "–" : `${x} 人`), null),
     statRow(null, "🏠", "家庭住戶數目", c.dh, null, int, null),

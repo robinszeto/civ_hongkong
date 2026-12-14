@@ -171,6 +171,46 @@ def check_econ(rec: dict, where: str, year: int) -> list[tuple[str, str]]:
 # ---------------------------------------------------------------- cities.json
 
 
+EDU_BANDS = ["primary_below", "lower_secondary", "upper_secondary",
+             "post_secondary_non_degree", "post_secondary_degree"]
+
+
+def check_education(rec: dict, where: str) -> list[tuple[str, str]]:
+    """The latest GHS attainment block shared by cities.json and states.json (5 bands summing to ~100%)."""
+    out = []
+    edu = rec.get("education")
+    if not isinstance(edu, dict):
+        return [("FAIL", f"{where}: education missing")]
+    if edu.get("year") != hk.STATS_YEAR:
+        out.append(("FAIL", f"{where}: education.year {edu.get('year')!r}, expected {hk.STATS_YEAR}"))
+    share = edu.get("share") or {}
+    bands = [share.get(k) for k in EDU_BANDS]
+    if not all(is_num(v) for v in bands):
+        out.append(("FAIL", f"{where}: education.share bands {EDU_BANDS} must all be numbers"))
+    elif not 99.0 <= sum(bands) <= 101.0:
+        out.append(("FAIL", f"{where}: education bands sum to {sum(bands)}, expected ~100"))
+    count = edu.get("count") or {}
+    if not all(is_num(count.get(k)) for k in EDU_BANDS):
+        out.append(("FAIL", f"{where}: education.count bands {EDU_BANDS} must all be numbers"))
+    return out
+
+
+def check_profile(rec: dict, where: str) -> list[tuple[str, str]]:
+    """The latest GHS income and age blocks shared by cities.json and states.json."""
+    out = []
+    for key, hi in (("income", 1e9), ("age", 120)):
+        blk = rec.get(key)
+        if not isinstance(blk, dict):
+            out.append(("FAIL", f"{where}: {key} missing"))
+            continue
+        if blk.get("year") != hk.STATS_YEAR:
+            out.append(("FAIL", f"{where}: {key}.year {blk.get('year')!r}, expected {hk.STATS_YEAR}"))
+        v = blk.get("median")
+        if not (is_num(v) and 0 < v < hi):
+            out.append(("FAIL", f"{where}: {key}.median {v!r} outside (0, {hi:g})"))
+    return out
+
+
 def check_cities(rows, world_size: int) -> None:
     if rows is None:
         emit("FAIL", "cities.json missing (run: uv run python -m pipeline build cities)")
@@ -204,6 +244,8 @@ def check_cities(rows, world_size: int) -> None:
             out.append(("FAIL", f"cities.json {r.get('id')}: states must be [own code]"))
         if r.get("counties") != []:
             out.append(("FAIL", f"cities.json {r.get('id')}: counties must be [] (no county tier)"))
+        out += check_education(r, f"cities.json {r.get('id')}")
+        out += check_profile(r, f"cities.json {r.get('id')}")
         ranks = r.get("ranks") or {}
         for key in ("population", "growth", *YIELD_KEYS):
             v = ranks.get(key, "missing")
@@ -236,6 +278,8 @@ def check_states(rows, world) -> None:
         out.append(("FAIL", f"states.json has {len(rows)} rows, expected 18"))
     for r in rows:
         out += check_econ(r, f"states.json {r.get('fips')}", hk.STATS_YEAR)
+        out += check_education(r, f"states.json {r.get('fips')}")
+        out += check_profile(r, f"states.json {r.get('fips')}")
         lab = r.get("label")
         if lab is not None:
             if not all(k in lab for k in ("x", "y", "angle", "size")):

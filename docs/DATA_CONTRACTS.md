@@ -115,6 +115,12 @@
   "area_km2": 15.24 | null, "density": 86000 | null,        // 110-02001（2025 年）
   "dep_ratio": 418 | null, "dep_ratio_year": 2025 | null,   // 110-06833（每千名 15–64 歲人口）
   "establishments": 12000 | null, "bess_year": 2025 | null, // 215-16002 機構單位數目
+  "education": {"year": 2025,                                // 110-06812（15 歲及以上；家庭住戶統計調查）
+                "share": {"primary_below": …, "lower_secondary": …, "upper_secondary": …,
+                          "post_secondary": …, "post_secondary_non_degree": …, "post_secondary_degree": …},
+                "count": {"primary_below": …, …}},           // 人（發布的千人 ×1000）
+  "income": {"year": 2025, "median": 45000},                 // 130-06806 家庭住戶每月收入中位數（HK$）
+  "age": {"year": 2025, "median": 44},                       // 110-06831 人口年齡中位數（歲）
   "census21": {"t_pop": …, "t_ma": …, "ma_hh": …, …} | null // 2021 普查選定指標（DC_21C）
 }
 ```
@@ -125,6 +131,11 @@
   生产力＝製造（C）＋建築地盤（F）從業人數；糧食／科研／文化無分區官方指標→全 null。
 * **`ranks`**：全体分區间，1 = 最大；無值為 null；非 null 排名為 1..N 的排列。
 * **`peers`**：2025 年人口 |log 比| 最小的 5 個分區。
+* **`education`**：每區 15 歲及以上人口的最高教育程度（110-06812，統計年）。`share` 為百分比，`count` 為人數；
+  七個發布程度中 `post_secondary` 已包含其非學位／學位兩個子項，故城市面板只用五個不重疊的組別繪圖
+  （小學及以下、初中、高中、專上非學位、學位），五者相加約為 100%。
+* **`income`／`age`**：統計年的家庭住戶每月收入中位數（130-06806，HK$）與人口年齡中位數（110-06831，歲）；
+  城市面板的經濟／分區檔案會優先顯示這兩個年度數字，2021 年普查值只在缺少年度值時作後備。
 
 **增長**（cities、states、`nation.nation`）：`growth = pop(2025) / pop(2020) − 1`，`growth_years = [2020, 2025]`
 （均為 110-02001 年中估计）。缺一年或 |增長| > 25% 時為 null。見 `build/growth.py`。
@@ -150,6 +161,8 @@
   "land": {"forest": 0.42, …} | null,            // 土地覆蓋占比（0..1 小数；本區有覆蓋採样的格的 pct 均值）
   "energy": {"unit": "MW", "total": …, "by_type": {…}, "sites": {…}, "note": "…"} | null,  // resources.json 中本區的发电廠
   "area_km2": … | null, "density": … | null, "dep_ratio": … | null, "dep_ratio_year": … | null,
+  "education": {"year": 2025, "share": {…}, "count": {…}},   // 同 cities.json（110-06812）
+  "income": {"year": 2025, "median": …}, "age": {"year": 2025, "median": …},  // 同 cities.json
   "note": "…" | null
 }
 ```
@@ -158,12 +171,12 @@
 
 ```jsonc
 {
-  "vintage": "中期人口估计 2025 年；2021 年人口普查；2025 年本地生產總值", "year": 2025, "census_year": 2021,
+  "vintage": "中期人口估计 2025 年；教育程度 2025 年；2021 年人口普查；2025 年本地生產總值", "year": 2025, "census_year": 2021,
   "gdp_vintage": "政府統計處統計表 310-34102（2025 年，按當期市場價格）；三次產業：310-34101（基本價格增加值）",
   "industry_vintage": "政府統計處統計表 215-16002 業務機構統計（2025 年月度年平均）",
   "currency": "HKD",
   "scope": "中華人民共和國香港特別行政區（18 個區議會分區）",
-  "nation": { /* 与城市相同的經濟形状（110-02001 Total 列、DC_21C 陸上總計、215-16002 Total、310-34102/34101） */ },
+  "nation": { /* 与城市相同的經濟形状（110-02001 Total 列、DC_21C 陸上總計、110-06812／130-06806／110-06831 Total 列、215-16002 Total、310-34102/34101） */ },
   "yields": [{"key": "food", "icon": "y-food", "emoji": "🌾", "label": "糧食", "color": "#7fbf3f",
               "unit": "persons", "industries": [], "basis": null, "coverage": null,
               "description": "…暫缺原因…"}],
@@ -332,7 +345,9 @@ data.gov.hk／CSDI 官方名冊）生成，用 `locate.Locator` 定位。版本 
              "operator": "醫院管理局（香港島醫院聯網）", "operator_en": "Hospital Authority (Hong Kong Island Cluster)",
              "telephone": null, "beds": null, "ae": true,
              "x": …, "y": …, "cell": …, "county": null, "cbsa": "A", "state": "A", "source": "ha"}],
-  "counts": {"hospital": 53, "fire_station": 85, "police_station": 38},
+  "counts": {"hospital": 53, "fire_station": 84, "police_station": 38},
+  "unplaced": [{"type": "fire_station", "name": "深圳灣消防局", "lon": …, "lat": …,
+                "reason": "沒有本港陸地格（深圳灣港方口岸區在 18 區界外）"}],
   "states": {"A": {"hospital": 4, "fire_station": 2, "police_station": 2}}   // 每區各類數量
 }
 ```
@@ -340,10 +355,13 @@ data.gov.hk／CSDI 官方名冊）生成，用 `locate.Locator` 定位。版本 
 * **hospital**：醫院管理局《醫院／機構目錄》中名稱含「醫院」／Hospital 的醫院（39），加衞生署持牌私營醫院（14）；
   不包括診所、日間醫療中心、護養院及輸血服務中心。`ae` 為官方急症室標記（私營醫院為 null）；`beds` 只在私營
   醫院名單有提供。
-* **fire_station**：消防處消防局（85）；剔除滅火輪消防局、海上救援局、滅火輪基地及舊大澳消防局。
+* **fire_station**：消防處消防局名單共 85 個；剔除滅火輪消防局、海上救援局、滅火輪基地及舊大澳消防局後，
+  84 個可放在本港陸地。深圳灣消防局位於深圳灣港方口岸區（18 區界外），本圖沒有該處陸地格，列入 `unplaced`
+  而不畫在海面。
 * **police_station**：警務處區／分區警署（38）；剔除兩個 sub-division（赤柱、山頂）。
-* 座標取官方 WGS-84；機場東消防局與深圳灣消防局落在 500 米土地覆蓋判為水域的格，仍按官方座標放置（`state`
-  可能為 null）。同一類別、同名、250 米內只保留一筆。
+* 座標取官方 WGS-84。設施以 `Locator.place(..., rings=2)` 吸附到最近的**本港陸地格**：機場北／東、赤鱲角南北、
+  港珠澳大橋等官方座標落在 500 米土地覆蓋判為水域的填海地，會移到機場島／口岸的陸地格，不會畫在海面。
+  同一類別、同名、250 米內只保留一筆。
 * 公開名冊沒有逐站的人手、消防車、警力或回應時間，因此不顯示（缺席，不是 0）。
 
 
@@ -378,12 +396,14 @@ API（静态層注冊、hover/click、地圖開關、URL hash、可選狀態与�
 
 ## 透镜（Lenses）
 
-`lenses.json`（由 `pipeline/build/lenses.py` 產生，`REQUIRES = ["_world", "cities.json"]`）沿用 usaciv 的形状：
+`lenses.json`（由 `pipeline/build/lenses.py` 產生，`REQUIRES = ["_world", "cities.json", "hk_censd_pop",
+"hk_censd_econ", "hk_censd_edu", "hk_censd_income", "hk_censd_age"]`）沿用 usaciv 的形状：
 
 ```jsonc
 {
-  "vintage": "政府統計處 2025 年中期人口估計及業務機構統計（2025 年月度年平均）",
-  "groups": [{"id": "population", "name": "人口"}, {"id": "economy", "name": "經濟"}],
+  "vintage": "政府統計處 2025 年中期人口估計、業務機構統計、教育程度、住戶收入及年齡中位數統計（110-02001、215-16002、110-06812、130-06806、110-06831）",
+  "groups": [{"id": "population", "name": "人口"}, {"id": "economy", "name": "經濟"},
+             {"id": "education", "name": "教育"}],
   "lenses": [{
     "id": "pop_density", "name": "人口密度", "group": "population", "emoji": "👥",
     "unit": "人/km²", "format": "int", "scale": "log", "ramp": ["#f5eed9", …, "#5a2024"],
@@ -393,6 +413,10 @@ API（静态層注冊、hover/click、地圖開關、URL hash、可選狀態与�
 }
 ```
 
-* 目前兩個透鏡：`pop_density`（人口 ÷ 區面積）與 `emp_density`（從業人數 ÷ 區面積），均為 2025 年、對數色階。
+* 目前五個透鏡：`pop_density`（人口 ÷ 區面積）、`emp_density`（從業人數 ÷ 區面積），均為 2025 年、對數色階；
+  `edu_degree`（15 歲及以上人口中學位持有人的比例，110-06812）、`income_median`（家庭住戶每月收入中位數，
+  130-06806）與 `age_median`（人口年齡中位數，110-06831），均為 2025 年、線性色階。`edu_degree` 的
+  `format: "pct"` 值為 0..1 的分數（圖例顯示百分比）；`income_median` 為 `format: "money"`（HK$），
+  `age_median` 為 `format: "int"`（歲）。
 * `values` 長度＝world 格數；同一分區的全部陸地格取同一值；`null` 表示無值（非 0）。
 * 樓價／租金（差餉物業估價署）與交通流量沒有開放的區級數據，本版不造假；透鏡坞與「透鏡」百科頁現在會顯示。
