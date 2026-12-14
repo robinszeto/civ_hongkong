@@ -5,5 +5,17 @@ description = "A Civilization-style map of the real Hong Kong (fork of usaciv vi
 requires-python = ">=3.11"
 dependencies = []  # standard library only, on purpose
 
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+# The repo is an app, not a library: nothing is imported from site-packages. Saying "no
+# packages" explicitly also switches off setuptools' flat-layout auto-discovery, which
+# otherwise refuses to build because web/, data/ and pipeline/ sit side by side (pip
+# install . failed with "Multiple top-level packages discovered" on hosts that install
+# the project, e.g. fadehost.com).
+[tool.setuptools]
+packages = []
+
 [tool.uv]
 package = false

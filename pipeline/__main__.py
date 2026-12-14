@@ -8,7 +8,9 @@
   check                  validate web/data/*.json and print a data-quality report
   all                    fetch + process + build everything, then check
   list                   show sources and builders
-  serve                  serve web/ on http://127.0.0.1:8765
+  serve                  serve web/ on http://127.0.0.1:8765 (--host 0.0.0.0 when a proxy
+                         fronts it, --port picks the port instead of 8765; main.py reads
+                         PORT and binds 0.0.0.0 for hosts like fadehost.com)
   package                build hkciv.zip: the site to upload, with the source code inside
                          as hkciv-source.zip
 
@@ -181,10 +183,10 @@ class _NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
-def cmd_serve(port=8765):
+def cmd_serve(port=8765, host="127.0.0.1"):
     handler = functools.partial(_NoCacheHandler, directory=str(WEB))
-    with http.server.ThreadingHTTPServer(("127.0.0.1", port), handler) as srv:
-        print(f"serving web/ at http://127.0.0.1:{port}")
+    with http.server.ThreadingHTTPServer((host, port), handler) as srv:
+        print(f"serving web/ at http://{host}:{port}")
         srv.serve_forever()
 
 
@@ -196,6 +198,7 @@ def main(argv=None):
     p.add_argument("--deps", action="store_true", help="build: also run upstream builders of the named ones")
     p.add_argument("--offline", action="store_true", help="use cached downloads only; never touch the network")
     p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--host", default="127.0.0.1", help="bind address; a host that proxies to the app needs 0.0.0.0")
     a = p.parse_args(argv)
     fetch.OFFLINE = a.offline
     if a.command == "fetch":
@@ -215,7 +218,7 @@ def main(argv=None):
     elif a.command == "list":
         cmd_list()
     elif a.command == "serve":
-        cmd_serve(a.port)
+        cmd_serve(a.port, a.host)
     elif a.command == "package":
         from .package import cmd_package
 
