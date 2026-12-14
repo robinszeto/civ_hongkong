@@ -208,6 +208,29 @@ def check_profile(rec: dict, where: str) -> list[tuple[str, str]]:
         v = blk.get("median")
         if not (is_num(v) and 0 < v < hi):
             out.append(("FAIL", f"{where}: {key}.median {v!r} outside (0, {hi:g})"))
+    old = ((rec.get("age") or {}).get("share") or {}).get("age_65_plus")
+    if not (is_num(old) and 0 < old < 100):
+        out.append(("FAIL", f"{where}: age.share.age_65_plus {old!r} outside (0, 100)"))
+    return out
+
+
+def check_tenure(rec: dict, where: str) -> list[tuple[str, str]]:
+    """The latest GHS housing-tenure block: owner + tenant + other shares sum to ~100%."""
+    out = []
+    blk = rec.get("tenure")
+    if not isinstance(blk, dict):
+        return [("FAIL", f"{where}: tenure missing")]
+    if blk.get("year") != hk.STATS_YEAR:
+        out.append(("FAIL", f"{where}: tenure.year {blk.get('year')!r}, expected {hk.STATS_YEAR}"))
+    share = blk.get("share") or {}
+    groups = [share.get(k) for k in ("owner", "tenant", "other")]
+    if not all(is_num(v) for v in groups):
+        out.append(("FAIL", f"{where}: tenure.share must have numeric owner/tenant/other"))
+    elif not 99.0 <= sum(groups) <= 101.0:
+        out.append(("FAIL", f"{where}: tenure shares sum to {sum(groups)}, expected ~100"))
+    count = blk.get("count") or {}
+    if not all(is_num(count.get(k)) for k in ("owner", "tenant", "other")):
+        out.append(("FAIL", f"{where}: tenure.count must have numeric owner/tenant/other"))
     return out
 
 
@@ -246,6 +269,7 @@ def check_cities(rows, world_size: int) -> None:
             out.append(("FAIL", f"cities.json {r.get('id')}: counties must be [] (no county tier)"))
         out += check_education(r, f"cities.json {r.get('id')}")
         out += check_profile(r, f"cities.json {r.get('id')}")
+        out += check_tenure(r, f"cities.json {r.get('id')}")
         ranks = r.get("ranks") or {}
         for key in ("population", "growth", *YIELD_KEYS):
             v = ranks.get(key, "missing")
@@ -280,6 +304,7 @@ def check_states(rows, world) -> None:
         out += check_econ(r, f"states.json {r.get('fips')}", hk.STATS_YEAR)
         out += check_education(r, f"states.json {r.get('fips')}")
         out += check_profile(r, f"states.json {r.get('fips')}")
+        out += check_tenure(r, f"states.json {r.get('fips')}")
         lab = r.get("label")
         if lab is not None:
             if not all(k in lab for k in ("x", "y", "angle", "size")):

@@ -13,7 +13,8 @@ with the explanatory note), plus:
   district code (only mapped power-plant sites count, not the district's whole capacity).
 * `ranks`: per yield key, 1 = largest among districts with a value.
 * HK additions: area_km2, density, dep_ratio (+ year), education (latest GHS attainment), income (median
-  household income), age (median age), name_en, region.
+  household income), age (median age + age structure), tenure (owner-occupier / tenant shares), name_en,
+  region.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from ..core.store import load_interim, write_web
 from . import growth, yields
 
 REQUIRES = ["_world", "hk_censd_pop", "hk_censd_econ", "hk_censd_edu", "hk_censd_income", "hk_censd_age",
-            "hk_census21", "nation.json", "resources.json"]
+            "hk_censd_tenure", "hk_census21", "nation.json", "resources.json"]
 PRODUCES = ["states.json"]
 
 CURRENCY = hk.CURRENCY
@@ -168,6 +169,7 @@ def build() -> None:
     edu = load_interim("hk_censd_edu")
     income = load_interim("hk_censd_income")
     age = load_interim("hk_censd_age")
+    tenure = load_interim("hk_censd_tenure")
     cen = load_interim("hk_census21")
     grid_json = world["grid"]
     from ..core.hexgrid import HexGrid
@@ -231,6 +233,12 @@ def build() -> None:
             "age": {
                 "year": age["year"],
                 "median": age["districts"][code]["median_age"].get(str(age["year"])),
+                "share": (age["districts"][code]["share"].get(str(age["year"])) or {}),
+            },
+            "tenure": {
+                "year": tenure["year"],
+                "share": (tenure["districts"][code]["share"].get(str(tenure["year"])) or {}),
+                "count": (tenure["districts"][code]["count"].get(str(tenure["year"])) or {}),
             },
         })
 

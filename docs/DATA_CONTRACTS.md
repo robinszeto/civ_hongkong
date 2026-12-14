@@ -120,7 +120,10 @@
                           "post_secondary": …, "post_secondary_non_degree": …, "post_secondary_degree": …},
                 "count": {"primary_below": …, …}},           // 人（發布的千人 ×1000）
   "income": {"year": 2025, "median": 45000},                 // 130-06806 家庭住戶每月收入中位數（HK$）
-  "age": {"year": 2025, "median": 44},                       // 110-06831 人口年齡中位數（歲）
+  "age": {"year": 2025, "median": 44,                       // 110-06831 人口年齡中位數（歲）
+          "share": {"age_0_14": …, "age_15_24": …, …, "age_65_plus": 21.4}},  // 110-06811 年齡組別（%）
+  "tenure": {"year": 2025, "share": {"owner": 53.2, "tenant": 40.6, "other": 6.1},  // 130-06803
+             "count": {"owner": …, "tenant": …, "other": …}}, // 住戶數（發布的千人 ×1000）
   "census21": {"t_pop": …, "t_ma": …, "ma_hh": …, …} | null // 2021 普查選定指標（DC_21C）
 }
 ```
@@ -134,8 +137,11 @@
 * **`education`**：每區 15 歲及以上人口的最高教育程度（110-06812，統計年）。`share` 為百分比，`count` 為人數；
   七個發布程度中 `post_secondary` 已包含其非學位／學位兩個子項，故城市面板只用五個不重疊的組別繪圖
   （小學及以下、初中、高中、專上非學位、學位），五者相加約為 100%。
-* **`income`／`age`**：統計年的家庭住戶每月收入中位數（130-06806，HK$）與人口年齡中位數（110-06831，歲）；
-  城市面板的經濟／分區檔案會優先顯示這兩個年度數字，2021 年普查值只在缺少年度值時作後備。
+* **`income`／`age`**：統計年的家庭住戶每月收入中位數（130-06806，HK$）、人口年齡中位數（110-06831，歲）、
+  七個不重疊年齡組別的比例（110-06811，%）與 65 歲及以上比例；城市面板的經濟／分區檔案會優先顯示這些
+  年度數字，2021 年普查值只在缺少年度值時作後備。
+* **`tenure`**：統計年的住戶居住權（130-06803）：自置居所、租住（包括公營租住房屋）與其他。`share` 為
+  百分比，`count` 為住戶數；三者相加約為 100%。
 
 **增長**（cities、states、`nation.nation`）：`growth = pop(2025) / pop(2020) − 1`，`growth_years = [2020, 2025]`
 （均為 110-02001 年中估计）。缺一年或 |增長| > 25% 時為 null。見 `build/growth.py`。
@@ -162,7 +168,7 @@
   "energy": {"unit": "MW", "total": …, "by_type": {…}, "sites": {…}, "note": "…"} | null,  // resources.json 中本區的发电廠
   "area_km2": … | null, "density": … | null, "dep_ratio": … | null, "dep_ratio_year": … | null,
   "education": {"year": 2025, "share": {…}, "count": {…}},   // 同 cities.json（110-06812）
-  "income": {"year": 2025, "median": …}, "age": {"year": 2025, "median": …},  // 同 cities.json
+  "age": {"year": 2025, "median": …, "share": {…}}, "tenure": {"year": 2025, "share": {…}, "count": {…}},  // 同 cities.json
   "note": "…" | null
 }
 ```
@@ -176,7 +182,7 @@
   "industry_vintage": "政府統計處統計表 215-16002 業務機構統計（2025 年月度年平均）",
   "currency": "HKD",
   "scope": "中華人民共和國香港特別行政區（18 個區議會分區）",
-  "nation": { /* 与城市相同的經濟形状（110-02001 Total 列、DC_21C 陸上總計、110-06812／130-06806／110-06831 Total 列、215-16002 Total、310-34102/34101） */ },
+  "nation": { /* 与城市相同的經濟形状（110-02001 Total 列、DC_21C 陸上總計、110-06812／130-06806／110-06831／110-06811／130-06803 Total 列、215-16002 Total、310-34102/34101） */ },
   "yields": [{"key": "food", "icon": "y-food", "emoji": "🌾", "label": "糧食", "color": "#7fbf3f",
               "unit": "persons", "industries": [], "basis": null, "coverage": null,
               "description": "…暫缺原因…"}],
@@ -397,13 +403,13 @@ API（静态層注冊、hover/click、地圖開關、URL hash、可選狀態与�
 ## 透镜（Lenses）
 
 `lenses.json`（由 `pipeline/build/lenses.py` 產生，`REQUIRES = ["_world", "cities.json", "hk_censd_pop",
-"hk_censd_econ", "hk_censd_edu", "hk_censd_income", "hk_censd_age"]`）沿用 usaciv 的形状：
+"hk_censd_econ", "hk_censd_edu", "hk_censd_income", "hk_censd_age", "hk_censd_tenure"]`）沿用 usaciv 的形状：
 
 ```jsonc
 {
-  "vintage": "政府統計處 2025 年中期人口估計、業務機構統計、教育程度、住戶收入及年齡中位數統計（110-02001、215-16002、110-06812、130-06806、110-06831）",
+  "vintage": "政府統計處 2025 年中期人口估計、業務機構統計、教育程度、住戶收入、年齡、居住權及人口增長統計（110-02001、215-16002、110-06812、130-06806、110-06831、110-06811、130-06803）",
   "groups": [{"id": "population", "name": "人口"}, {"id": "economy", "name": "經濟"},
-             {"id": "education", "name": "教育"}],
+             {"id": "education", "name": "教育"}, {"id": "housing", "name": "房屋"}],
   "lenses": [{
     "id": "pop_density", "name": "人口密度", "group": "population", "emoji": "👥",
     "unit": "人/km²", "format": "int", "scale": "log", "ramp": ["#f5eed9", …, "#5a2024"],
@@ -413,10 +419,12 @@ API（静态層注冊、hover/click、地圖開關、URL hash、可選狀態与�
 }
 ```
 
-* 目前五個透鏡：`pop_density`（人口 ÷ 區面積）、`emp_density`（從業人數 ÷ 區面積），均為 2025 年、對數色階；
+* 目前九個透鏡：`pop_density`（人口 ÷ 區面積）、`emp_density`（從業人數 ÷ 區面積），均為 2025 年、對數色階；
   `edu_degree`（15 歲及以上人口中學位持有人的比例，110-06812）、`income_median`（家庭住戶每月收入中位數，
-  130-06806）與 `age_median`（人口年齡中位數，110-06831），均為 2025 年、線性色階。`edu_degree` 的
-  `format: "pct"` 值為 0..1 的分數（圖例顯示百分比）；`income_median` 為 `format: "money"`（HK$），
-  `age_median` 為 `format: "int"`（歲）。
+  130-06806）、`age_median`（人口年齡中位數，110-06831）、`pop_growth`（2020→2025 人口變化率，110-02001）、
+  `old_age_share`（65 歲及以上比例，110-06811）、`owner_occupier`（自置居所住戶比例，130-06803）與
+  `finance_professional`（金融及保險＋專業／科學／技術行業就業比例，215-16002），均為 2025 年、線性色階。
+  `format: "pct"` 的值為 0..1 的分數（圖例顯示百分比；`pop_growth` 可為負）；`income_median` 為
+  `format: "money"`（HK$），`age_median` 為 `format: "int"`（歲）。
 * `values` 長度＝world 格數；同一分區的全部陸地格取同一值；`null` 表示無值（非 0）。
 * 樓價／租金（差餉物業估價署）與交通流量沒有開放的區級數據，本版不造假；透鏡坞與「透鏡」百科頁現在會顯示。

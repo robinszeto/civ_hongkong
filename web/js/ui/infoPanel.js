@@ -152,18 +152,22 @@ export const gdpRow = (o) =>
 
 // District profile: the HK additions from cities.json / states.json (area, density, dependency ratio, BESS
 // establishment count) plus selected 2021 census indicators. No territory comparison (null national values).
-export function districtProfile(o) {
+export function districtProfile(o, n = null) {
   const c = o.census21 || {};
   const sqkm = (x) => (x == null ? "–" : `${Number(x).toFixed(1)} 平方公里`);
   const perSqkm = (x) => (x == null ? "–" : `${int(x)} 人／平方公里`);
   const medAge = o.age?.median ?? c.t_ma;
   const ageLabel = `年齡中位數${o.age?.year ? `（${o.age.year}）` : ""}`;
+  const old = o.age?.share?.age_65_plus;
+  const owner = o.tenure?.share?.owner;
   const rows = [
     statRow(null, "🗺️", "土地面積", o.area_km2, null, sqkm, null),
     statRow(null, "👥", "人口密度", o.density, null, perSqkm, null),
     statRow(null, "⚖️", "扶養比（每千人）", o.dep_ratio, null, (x) => (x == null ? "–" : int(x)), null),
     statRow(null, "🏢", "機構單位數目", o.establishments, null, int, null),
     statRow(null, "🎂", ageLabel, medAge, null, (x) => (x == null ? "–" : `${x} 歲`), null),
+    statRow(null, "🧓", "65 歲及以上比例", old, n?.age?.share?.age_65_plus, (x) => pct(x / 100, 1), null),
+    statRow(null, "🏠", "自置居所住戶比例", owner, n?.tenure?.share?.owner, (x) => pct(x / 100, 1), null),
     statRow(null, "⚥", "性別比率（男／千女）", c.sr, null, int, null),
     statRow(null, "👨‍👩‍👧", "平均住戶人數", c.adhz, null, (x) => (x == null ? "–" : `${x} 人`), null),
     statRow(null, "🏠", "家庭住戶數目", c.dh, null, int, null),

@@ -48,7 +48,7 @@ export function openStatePanel(idx, ctx) {
       st.education && { title: `教育程度 · 15 歲及以上（${st.education.year}）`, html: eduHtml },
       sec && { title: "三次產業", html: sec },
       st.jobs && { title: "主要行業 · 從業人員", html: industries(st, nation, 8) },
-      districtProfile(st) && { title: "分區檔案", html: districtProfile(st) },
+      districtProfile(st, n) && { title: "分區檔案", html: districtProfile(st, n) },
       st.note && { title: "數據說明", html: `<p class="muted">${esc(st.note)}</p>` },
       !hasEcon && { title: "數據", html: `<p class="muted">本次數據構建沒有分區統計（缺少 states.json）。</p>` },
     ],

@@ -53,7 +53,7 @@ export function openCityPanel(city, ctx) {
       city.education && { title: `教育程度 · 15 歲及以上（${city.education.year}）`, html: eduHtml },
       sec && { title: "三次產業", html: sec },
       city.jobs && { title: "就業結構 · 各行業從業人員", html: industries(city, nation) },
-      districtProfile(city) && { title: "分區檔案", html: districtProfile(city) },
+      districtProfile(city, n) && { title: "分區檔案", html: districtProfile(city, n) },
       city.note && { title: "數據說明", html: `<p class="muted">${esc(city.note)}</p>` },
     ],
     foot: `來源：${esc(srcs.join("；"))}。${city.jobs ? "綠色 ×N 表示該行業就業佔比為全港的 N 倍。" : ""}`,

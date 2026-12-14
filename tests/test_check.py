@@ -44,7 +44,10 @@ def dataset():
                   "post_secondary_non_degree": 1000, "post_secondary_degree": 2000},
     }
     income = {"year": hk.STATS_YEAR, "median": 30000}
-    age = {"year": hk.STATS_YEAR, "median": 45}
+    age = {"year": hk.STATS_YEAR, "median": 45, "share": {"age_0_14": 20, "age_65_plus": 20}}
+    tenure = {"year": hk.STATS_YEAR,
+              "share": {"owner": 50, "tenant": 40, "other": 10},
+              "count": {"owner": 5000, "tenant": 4000, "other": 1000}}
     cities = []
     for k, c in enumerate(CODES):
         # distinct yield/growth values per district so the ranks form permutations of 1..18
@@ -64,7 +67,7 @@ def dataset():
             "footprint": [k], "note": "備註",
             "area_km2": 10.0, "density": 100.0, "dep_ratio": 400, "dep_ratio_year": 2025,
             "establishments": 100, "bess_year": 2025, "census21": {"t_pop": 990},
-            "education": education, "income": income, "age": age,
+            "education": education, "income": income, "age": age, "tenure": tenure,
             "ranks": {},
             "peers": [],
         })
@@ -98,7 +101,7 @@ def dataset():
             "land": {k2: 0.1 for k2 in check.PCT_KEYS},
             "energy": {"unit": "MW", "total": 100, "by_type": {"gas_plant": 100},
                        "sites": {"gas_plant": 1}, "note": ""},
-            "note": None, "education": education, "income": income, "age": age,
+            "note": None, "education": education, "income": income, "age": age, "tenure": tenure,
         })
     nation = {
         "vintage": "v", "year": 2025, "census_year": 2021,
@@ -225,6 +228,12 @@ class ContractTest(unittest.TestCase):
         data = dataset()
         data["cities"][0]["income"]["median"] = 0
         data["cities"][1]["age"]["median"] = 200
+        _, fails = run_checks(data)
+        self.assertGreater(fails, 0)
+
+    def test_tenure_shares_must_sum_to_100(self):
+        data = dataset()
+        data["cities"][0]["tenure"]["share"]["owner"] = 70
         _, fails = run_checks(data)
         self.assertGreater(fails, 0)
 
